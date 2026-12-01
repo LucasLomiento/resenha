@@ -1,7 +1,6 @@
-## 1.18.2: o microfone só na bandeja, com ícones novos
+## 1.18.3: a call do Slack aparece no som da tela
 
-- **KDE (e o resto do Linux):** na call, o microfone não aparece mais na barra de título da janela nem no Alt+Tab. No KDE o ícone da janela é um só (título, Alt+Tab e barra de tarefas) e não existe selo só no botão, como no Windows; então o estado da call fica no ícone do Resenha na bandeja do sistema, no painel lá embaixo.
-- **Ícones novos de estado**, no estilo do Discord, na bandeja e no selo da barra de tarefas do Windows: bolinha escura com o microfone verde na call, anel verde em volta enquanto você fala, e o microfone ou o fone riscados em vermelho quando está mutado ou ensurdecido.
+- **Linux:** quando alguém compartilha a tela com "Compartilhar o som" em "Todos os apps", o som do Slack agora vai junto. Antes o Slack contava como app de voz e ficava de fora, então quem assistia não ouvia a chamada do Slack de quem transmitia. A voz da call do Resenha continua de fora, e os outros apps de voz, como o Discord, também. **Quem compartilha a tela é quem precisa atualizar.**
 
 ## Como atualizar
 

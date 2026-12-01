@@ -25,11 +25,14 @@ export interface ScreenAudioOptions {
 /**
  * Apps de voz/chamada: o som deles nunca entra no áudio da tela por padrão,
  * senão quem assiste ouve a sua call do Discord, por exemplo.
+ *
+ * O Slack fica de fora da lista (pedido do usuário): quem assiste a tela quer
+ * ouvir a call do Slack de quem compartilha.
  */
 const VOICE_APPS = [
   'vesktop', 'discord', 'discordcanary', 'discordptb', 'discord-canary', 'discord-ptb', 'legcord', 'armcord',
   'webcord', 'equibop', 'dorion', 'teamspeak', 'teamspeak3', 'ts3client', 'ts3client_linux_amd64', 'mumble',
-  'zoom', 'zoom.real', 'teams', 'teams-for-linux', 'skypeforlinux', 'slack', 'element', 'element-desktop',
+  'zoom', 'zoom.real', 'teams', 'teams-for-linux', 'skypeforlinux', 'element', 'element-desktop',
   'signal', 'signal-desktop', 'telegram-desktop', 'whatsapp', 'whatsapp-for-linux', 'zapzap', 'ferdium', 'jitsi',
 ]
 
