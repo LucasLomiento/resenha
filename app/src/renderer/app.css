@@ -291,6 +291,7 @@ svg {
   font-weight: 500;
   line-height: 1.35;
   pointer-events: none;
+  overflow-wrap: anywhere;
   white-space: normal;
   animation: rs-tooltip-in var(--t) var(--ease);
 }

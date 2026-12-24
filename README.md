@@ -140,9 +140,10 @@ Com o Resenha aberto, esse comando só manda a ação pra janela que já está r
 ```bash
 npm test                       # servidor: contas, servidores, permissões, moderação, mensagens, DMs, chamadas, migração da 0.5
 npm -w app run typecheck
-npm -w app run test:ui         # formatação das mensagens, busca nas configurações, tradução dos erros do servidor
+npm -w app run test:ui         # formatação das mensagens, buscas, convite, janela, tradução dos erros do servidor
 npm -w app run test:mic        # processador do microfone (RNNoise + limiar), no Node, sem áudio
 npm -w app run e2e             # duas instâncias escondidas do app contra o servidor local
+npm -w app run e2e:details     # as coisas miúdas da interface (login, menus, Ctrl+K, convite, janela), em menos de um minuto
 npm -w app run test:android    # o app de Android num emulador (ou celular no adb) contra o servidor local
 ```
 

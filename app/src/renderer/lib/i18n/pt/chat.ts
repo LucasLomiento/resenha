@@ -62,6 +62,7 @@ export default {
     slowmode: 'Modo lento',
     emoji: 'Emoji',
     record: 'Gravar mensagem de voz',
+    tooManyFiles: (max: number) => `Até ${max} arquivos por mensagem.`,
   },
   message: {
     deleteTitle: 'Apagar mensagem?',
@@ -85,6 +86,8 @@ export default {
     download: 'Baixar',
     /** Dica da reação: até 8 nomes (já juntos) e quantos sobraram. */
     reactors: (names: string, more: number) => (more > 0 ? `${names} e mais ${more}` : names),
+    copyImage: 'Copiar imagem',
+    copyImageFailed: 'Não deu pra copiar a imagem.',
   },
   poll: {
     create: 'Criar enquete',

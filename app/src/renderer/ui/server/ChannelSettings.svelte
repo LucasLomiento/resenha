@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { P } from '../../../../../shared/protocol'
   import { client } from '../../lib/client.svelte'
   import { m } from '../../lib/i18n.svelte'
-  import { confirmAction, ui } from '../../lib/ui.svelte'
+  import { confirmAction, guardScreen, ui } from '../../lib/ui.svelte'
   import { SettingsLayout, type SettingsNavEntry } from '../kit'
   import ChannelOverview from './channel/ChannelOverview.svelte'
   import ChannelPermissions from './channel/ChannelPermissions.svelte'
@@ -12,6 +13,7 @@
   const guild = $derived(target ? (client.guilds[target.guildId] ?? null) : null)
   const channel = $derived(target && guild ? guild.channel(target.channelId) : null)
   const unsaved = new Unsaved()
+  onMount(() => guardScreen('channelSettings', () => unsaved.blocked()))
 
   // Editar o canal pede "gerenciar canais" nele; as exceções, também "gerenciar cargos" (no canal ou no servidor).
   const canEdit = $derived(!!guild && !!channel && guild.can(channel.id, P.MANAGE_CHANNELS))

@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { flushSync, onDestroy, untrack } from 'svelte'
   import { client } from '../lib/client.svelte'
   import { around, i18n, m } from '../lib/i18n.svelte'
+  import { foldName, nameScore, nearScore } from '../lib/match'
   import { seesPlatform } from '../lib/profile'
   import { searchSettings } from '../lib/settings-search'
-  import { openSetting, ui } from '../lib/ui.svelte'
-  import { Avatar, Icon, Kbd, layer, portal, type IconName } from './kit'
+  import { closeScreens, openSetting, ui } from '../lib/ui.svelte'
+  import { Avatar, Icon, Kbd, layer, portal, rememberFocus, type IconName } from './kit'
 
   interface Item {
     key: string
@@ -18,7 +20,10 @@
     open: () => void
   }
 
-  let query = $state('')
+  const restoreFocus = rememberFocus()
+  onDestroy(() => restoreFocus(input))
+
+  let query = $state(untrack(() => (ui.switcher === '@' ? '@' : '')))
   let index = $state(0)
   let input = $state<HTMLInputElement>()
   let list = $state<HTMLDivElement>()
@@ -33,25 +38,20 @@
     return { beforeAt, beforeHash, end }
   })
 
-  const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-
   function close() {
     ui.switcher = false
   }
 
-  /** Começar com o nome vale mais que ter no meio; sem busca, tudo vale igual. */
-  function score(name: string, q: string): number {
-    if (!q) return 1
-    const f = fold(name)
-    if (f.startsWith(q)) return 3
-    if (f.split(/[\s_.-]+/).some((w) => w.startsWith(q))) return 2
-    return f.includes(q) ? 1 : 0
-  }
-
+  /** Nada com esse nome: procura de novo perdoando um erro de digitação. */
   const items = $derived.by((): Item[] => {
+    const exact = find(nameScore)
+    return exact.some((item) => item.group !== 'settings') ? exact : find(nearScore)
+  })
+
+  function find(score: (name: string, q: string) => number): Item[] {
     const raw = query.trim()
     const only = raw.startsWith('@') ? 'people' : raw.startsWith('#') ? 'channels' : null
-    const q = fold(only ? raw.slice(1) : raw)
+    const q = foldName(only ? raw.slice(1) : raw).trim()
     const out: Item[] = []
 
     if (!q && !only) {
@@ -90,7 +90,8 @@
       }
     }
 
-    if (only !== 'channels' && q) {
+    // Só o @: todo mundo que eu conheço.
+    if (only === 'people' || (!only && q)) {
       // Pessoas: amigos, conversas e quem está nos meus servidores (sem repetir).
       const seen = new Set<string>([client.me?.id ?? ''])
       const people: { id: string; name: string; username: string; avatar: string | null }[] = []
@@ -133,6 +134,10 @@
     }
 
     if (!only && q) {
+      // "Configurações" (o nome da tela) não é nenhuma opção dela: abre a tela.
+      if (score(m.app.dock.settings, q)) {
+        out.push({ key: 's:', group: 'settings', name: m.app.dock.settings, hint: '', icon: 'settings', score: 6, open: () => (ui.settings = 'profile') })
+      }
       const context = {
         staff: !!client.me?.staff,
         platform: seesPlatform(client.me),
@@ -158,7 +163,7 @@
     return out
       .sort((a, b) => order[a.group] - order[b.group] || b.score - a.score || Number(!!b.unread) - Number(!!a.unread))
       .slice(0, 40)
-  })
+  }
 
   // Os grupos ficam na ordem, mas o "escolhido" anda por todos.
   $effect(() => {
@@ -168,11 +173,17 @@
 
   function pick(item: Item | undefined) {
     if (!item) return
+    // Fecha de vez antes de ir: o foco volta primeiro, e o que abrir agora fica com ele.
     close()
+    flushSync()
+    // Com algo por salvar nas configurações, fica nelas (a barra de salvar chacoalha).
+    if (item.group !== 'settings' && !closeScreens()) return
     item.open()
   }
 
   function onKeydown(event: KeyboardEvent) {
+    // Escrevendo com um teclado japonês (ou outro que compõe), o Enter e as setas são dele.
+    if (event.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const step = event.key === 'ArrowDown' ? 1 : -1
@@ -187,9 +198,9 @@
   /** Destaca as letras que bateram com a busca. */
   function marked(text: string): { t: string; on: boolean }[] {
     const raw = query.trim().replace(/^[@#]/, '')
-    const q = fold(raw)
+    const q = foldName(raw)
     if (!q) return [{ t: text, on: false }]
-    const f = fold(text)
+    const f = foldName(text)
     const i = f.indexOf(q)
     if (i < 0 || f.length !== text.length) return [{ t: text, on: false }]
     return [

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte'
+  import { rememberFocus } from './focus'
   import { layer } from './layers'
   import { boxOf, place, portal, type Placement } from './position'
 
@@ -29,6 +30,7 @@
     children: Snippet
   } = $props()
 
+  const restoreFocus = rememberFocus()
   let el = $state<HTMLDivElement>()
   let pos = $state<{ x: number; y: number } | null>(null)
 
@@ -58,8 +60,10 @@
     window.addEventListener('pointerdown', outside, true)
     window.addEventListener('resize', resize)
     const observer = new ResizeObserver(resize)
-    if (el) observer.observe(el)
+    const node = el
+    if (node) observer.observe(node)
     return () => {
+      restoreFocus(node)
       window.removeEventListener('pointerdown', outside, true)
       window.removeEventListener('resize', resize)
       observer.disconnect()

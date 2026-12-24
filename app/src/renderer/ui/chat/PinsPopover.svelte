@@ -3,8 +3,9 @@
   import type { Message } from '../../../../../shared/protocol'
   import { formatStamp } from '../../lib/format'
   import { m } from '../../lib/i18n.svelte'
-  import { plainText } from '../../lib/markdown'
+  import { openProfile } from '../../lib/ui.svelte'
   import { Avatar, Button, EmptyState, IconButton, Popover, Spinner } from '../kit'
+  import Markdown from './Markdown.svelte'
   import type { ChatTarget } from './target.svelte'
   import { attachmentLabel } from '../../lib/voice-note'
 
@@ -32,12 +33,8 @@
     pins?.filter((p) => target.messages.find((msg) => msg.id === p.id)?.pinned !== false) ?? null,
   )
 
-  const text = (content: string) =>
-    plainText(content, {
-      user: target.names.user,
-      role: (id) => target.names.role(id)?.name ?? m.chat.mention.role,
-      channel: (id) => target.names.channel(id)?.name ?? m.chat.mention.channel,
-    })
+  /** Como na conversa (o link da fixada abre daqui, sem precisar ir até a mensagem). */
+  const names = $derived({ ...target.names, openUser: (id: string, at: HTMLElement) => openProfile(id, target.guild?.id ?? null, at) })
 </script>
 
 <!-- Fixadas do canal: abre pelo alfinete do cabeçalho. -->
@@ -76,7 +73,7 @@
                 {/if}
               </span>
             </div>
-            {#if message.content}<p>{text(message.content)}</p>{/if}
+            {#if message.content}<div class="text"><Markdown content={message.content} {names} /></div>{/if}
             {#if message.attachments.length}<span class="attachment">{attachmentLabel(message.attachments[0]).replace(/^📎 /, '')}</span>{/if}
           </div>
         {/each}
@@ -156,16 +153,17 @@
     gap: 2px;
   }
 
-  p {
-    display: -webkit-box;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
-    -webkit-box-orient: vertical;
+  .text {
+    max-height: calc(4 * 1.5 * var(--text-sm));
     margin: 6px 0 0 32px;
     overflow: hidden;
+  }
+
+  .text :global(.md),
+  .text :global(.heading) {
+    margin: 0;
     color: var(--fg-2);
     font-size: var(--text-sm);
-    white-space: pre-wrap;
   }
 
   .attachment {

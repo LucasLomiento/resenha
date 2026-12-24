@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { armAlarm } from './alarm'
 import {
+  MAX_ATTACHMENTS,
   MAX_MESSAGE_LENGTH,
   dmMembers,
   type HomeServerMessage,
@@ -153,7 +154,7 @@ export class Conversation extends DurableObject<Env> {
     const content = typeof input.content === 'string' ? input.content.trim() : ''
     if (content.length > MAX_MESSAGE_LENGTH) return fail(400, 'Mensagem grande demais.')
     const requested = Array.isArray(input.attachmentIds)
-      ? input.attachmentIds.filter((id): id is string => typeof id === 'string').slice(0, 10)
+      ? input.attachmentIds.filter((id): id is string => typeof id === 'string').slice(0, MAX_ATTACHMENTS)
       : []
     const nonce = typeof input.nonce === 'string' ? input.nonce.slice(0, 64) : undefined
     // O app reenviou uma mensagem que já entrou (a resposta se perdeu numa queda): só confirma pra

@@ -5,6 +5,7 @@ import {
   DEFAULT_PERMISSIONS,
   MAX_MAP_PINS,
   MAX_MAP_PIN_LABEL,
+  MAX_ATTACHMENTS,
   MAX_MESSAGE_LENGTH,
   MAX_PINS_PER_CHANNEL,
   MAX_POLL_QUESTION_LENGTH,
@@ -2178,7 +2179,7 @@ export class Guild extends DurableObject<Env> {
 
     const content = typeof msg.content === 'string' ? msg.content.trim() : ''
     if (content.length > MAX_MESSAGE_LENGTH) return this.error(ws, 'Mensagem grande demais.', nonce)
-    const requested = Array.isArray(msg.attachmentIds) ? msg.attachmentIds.filter((id) => typeof id === 'string').slice(0, 10) : []
+    const requested = Array.isArray(msg.attachmentIds) ? msg.attachmentIds.filter((id) => typeof id === 'string').slice(0, MAX_ATTACHMENTS) : []
     if (requested.length > 0 && !has(perms, P.ATTACH_FILES)) return this.error(ws, 'Você não pode enviar arquivos nesse canal.', nonce)
     // Enquete: a pergunta é o texto da mensagem, e não vai anexo junto.
     const poll = msg.poll === undefined || msg.poll === null ? null : cleanPoll(msg.poll)

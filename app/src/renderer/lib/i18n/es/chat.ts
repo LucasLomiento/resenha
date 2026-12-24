@@ -61,6 +61,7 @@ export default {
     slowmode: 'Modo lento',
     emoji: 'Emoji',
     record: 'Grabar mensaje de voz',
+    tooManyFiles: (max: number) => `Hasta ${max} archivos por mensaje.`,
   },
   message: {
     deleteTitle: '¿Borrar mensaje?',
@@ -83,6 +84,8 @@ export default {
     openImage: (name: string) => `Abrir ${name}`,
     download: 'Descargar',
     reactors: (names: string, more: number) => (more > 0 ? `${names} y ${more} más` : names),
+    copyImage: 'Copiar imagen',
+    copyImageFailed: 'No se pudo copiar la imagen.',
   },
   poll: {
     create: 'Crear encuesta',

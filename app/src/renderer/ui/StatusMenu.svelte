@@ -3,7 +3,7 @@
   import { client } from '../lib/client.svelte'
   import { m } from '../lib/i18n.svelte'
   import { ui } from '../lib/ui.svelte'
-  import { Icon, Popover, StatusDot } from './kit'
+  import { Icon, menuKeys, Popover, StatusDot } from './kit'
 
   let { anchor, onclose }: { anchor: HTMLElement; onclose: () => void } = $props()
 
@@ -37,7 +37,7 @@
 
 <!-- Abre ao clicar no seu avatar no dock. -->
 <Popover {anchor} placement="top-start" width={272} label={t.label} {onclose}>
-  <div class="menu" role="menu">
+  <div class="menu" role="menu" tabindex="-1" use:menuKeys={onclose}>
     {#if editing}
       <div class="custom-edit">
         <input
@@ -48,7 +48,7 @@
           data-own-escape
           use:autofocus
           onkeydown={(e) => {
-            if (e.key === 'Enter') saveText()
+            if (e.key === 'Enter' && !e.isComposing) saveText()
             if (e.key === 'Escape') {
               e.preventDefault()
               editing = false
@@ -101,6 +101,7 @@
 <style>
   .menu {
     padding: 6px;
+    outline: none;
   }
 
   .custom-row {
@@ -204,7 +205,9 @@
     text-align: left;
   }
 
-  .option:hover {
+  .option:hover,
+  .option:focus-visible {
+    outline: none;
     background: var(--selected);
   }
 

@@ -2,9 +2,11 @@ import type { SignalData, StreamKind } from '../../../../shared/protocol'
 import { boostContext, releaseBoost, setBoostOutput } from './boost'
 import { setSink } from './devices'
 import type { PathSample } from './route'
-import { audioMidsOf, candidateFamily, ipFamily, keepFamily, tuneScreenOpus, type IpFamily } from './sdp'
+import { audioMidsOf, candidateFamily, ipFamily, keepFamily, soundOf, splitScreenSound, tuneScreenOpus, tuneCeiling, type IpFamily } from './sdp'
 import type { ScreenMode, VideoCodec } from './settings.svelte'
+import { SharpKeeper } from './sharpness'
 import { peerId, resendWait, restartWait } from './signal-ids'
+import { ScreenMonitor } from './stream-health'
 
 
 /** Sinalização sem os ids das conexões (o Peer põe na hora de mandar). */
@@ -16,8 +18,8 @@ export interface PeerEvents {
   screen(stream: MediaStream | null): void
   /** Câmera da pessoa chegando. */
   camera(stream: MediaStream): void
-  /** A outra pessoa pediu (true) ou largou (false) a minha tela. */
-  watchRequest(watching: boolean): void
+  /** A outra pessoa pediu (true) ou largou (false) a minha tela. `again`: larga só pra pedir de novo em seguida. */
+  watchRequest(watching: boolean, again: boolean): void
   /** Chegou algo pelo canal dos rabiscos (sem conferir: quem recebe confere). */
   ink(data: unknown): void
   /** O canal dos rabiscos abriu (dá pra mandar a permissão). */
@@ -45,6 +47,8 @@ export interface VideoSendOptions {
   bitrate: number
   codec: VideoCodec
   mode: ScreenMode
+  /** Por quanto dividir a largura e a altura (a internet despencou: `Sharpness`). */
+  scale?: number
 }
 
 export interface LinkStats {
@@ -78,6 +82,9 @@ export function codecOrder(preferred: VideoCodec): RTCRtpCodec[] {
   return [...codecs.filter((c) => c.mimeType.toLowerCase() === wanted), ...codecs.filter((c) => c.mimeType.toLowerCase() !== wanted)]
 }
 
+/** Teto da medição da conexão (bits/s), pro WebRTC poder medir acima dos 5 Mbps dele. */
+export const BANDWIDTH_CEILING = 30_000_000
+
 /**
  * Bitrate, 60 fps e o que sacrificar quando a rede apertar: em "movimento"
  * cai a resolução e mantém os 60 fps; em "nitidez" é o contrário. Vale pra
@@ -91,7 +98,7 @@ export async function applyVideoParameters(sender: RTCRtpSender, options: VideoS
     const encoding = params.encodings[0] as RTCRtpEncodingParameters & { codec?: RTCRtpCodec }
     encoding.maxBitrate = options.bitrate
     encoding.maxFramerate = 60
-    encoding.scaleResolutionDownBy = 1
+    encoding.scaleResolutionDownBy = options.scale ?? 1
     encoding.priority = 'high'
     encoding.networkPriority = 'high'
     if (withCodec) {
@@ -168,6 +175,13 @@ export class Peer {
   /** Já aplicou uma descrição do outro lado (daí não dá mais pra trocar de conexão do outro lado sem refazer esta). */
   described = false
   remoteScreen: MediaStream | null = null
+  /** Por onde chegam a imagem e o som da tela que eu assisto. */
+  private screenRx: { video?: RTCRtpTransceiver; audio?: RTCRtpTransceiver } = {}
+  private monitor = new ScreenMonitor()
+  private refreshing = false
+  private screenTimer: ReturnType<typeof setTimeout> | undefined
+  /** Estou assistindo a tela dessa pessoa. */
+  private wantsScreen = false
   closed = false
   /** Quando mandei a última oferta (pra reenviar se a resposta se perder). */
   private offerSentAt = 0
@@ -202,6 +216,8 @@ export class Peer {
   private screenAudio: RTCRtpTransceiver | null = null
   private cameraVideo: RTCRtpTransceiver | null = null
   private videoOptions: VideoSendOptions | null = null
+  /** Cuida da nitidez da tela que vai pra essa pessoa (só com prioridade na fluidez). */
+  private sharp: SharpKeeper | null = null
   private lastIn = { bytes: 0, at: 0, jbDelay: 0, jbCount: 0 }
   private lastOut = { bytes: 0, at: 0, jbDelay: 0, jbCount: 0 }
   /**
@@ -336,8 +352,16 @@ export class Peer {
         this.events.camera(stream ?? new MediaStream([track]))
         return
       }
-      this.remoteScreen = stream ?? new MediaStream([track])
-      this.events.screen(this.remoteScreen)
+      // Um stream só, meu, com a imagem e o som (que chegam em streams separados: `splitScreenSound`).
+      // A tela pedida de novo traz as mesmas faixas: fica o mesmo stream, e o vídeo segue sem piscar.
+      this.screenRx[track.kind as 'video' | 'audio'] = transceiver
+      const tracks = this.remoteScreen?.getTracks() ?? []
+      if (!tracks.includes(track)) this.remoteScreen = new MediaStream([...tracks.filter((t) => t.kind !== track.kind), track])
+      // As duas faixas chegam uma logo depois da outra: avisa uma vez só, com o stream já completo.
+      clearTimeout(this.screenTimer)
+      this.screenTimer = setTimeout(() => {
+        if (!this.closed) this.events.screen(this.remoteScreen)
+      })
     }
   }
 
@@ -397,7 +421,38 @@ export class Peer {
 
   /** Pede (ou larga) a tela dessa pessoa. */
   requestScreen(watching: boolean) {
-    if (!this.closed) this.emit({ kind: watching ? 'watch' : 'unwatch' })
+    if (this.closed) return
+    this.wantsScreen = watching
+    if (watching) this.monitor = new ScreenMonitor()
+    this.emit({ kind: watching ? 'watch' : 'unwatch' })
+  }
+
+  /**
+   * Confere a tela que eu assisto (a cada leitura das estatísticas da call) e, se ela ficou presa no
+   * atraso, pede de novo sozinho: o mesmo que sair e entrar na transmissão.
+   */
+  async checkScreen() {
+    const { video, audio } = this.screenRx
+    if (this.closed || !this.wantsScreen || this.refreshing || video?.currentDirection !== 'recvonly') return
+    const sound = audio?.currentDirection === 'recvonly' ? audio.receiver : undefined
+    if ((await this.monitor.stuck({ video: video.receiver, audio: sound })) && !this.closed && this.wantsScreen) await this.refreshScreen()
+  }
+
+  /** Larga e pede a tela de novo. O último quadro fica na imagem enquanto isso (menos de 1 s). */
+  private async refreshScreen() {
+    this.refreshing = true
+    try {
+      this.emit({ kind: 'unwatch', again: true })
+      // Só depois de a saída valer aqui: com os dois pedidos juntos nada recomeça, e o atraso continua.
+      for (let waited = 0; waited < 2000 && !this.closed && this.screenRx.video?.currentDirection === 'recvonly'; waited += 50) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      // Um respiro sem vídeo: é quando o WebRTC de quem compartilha aceita medir a conexão de novo.
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      if (!this.closed && this.wantsScreen) this.emit({ kind: 'watch', again: true })
+    } finally {
+      this.refreshing = false
+    }
   }
 
   /**
@@ -425,11 +480,16 @@ export class Peer {
     switch (data.kind) {
       case 'description': {
         Object.assign(this.remoteStreams, data.streams)
+        const isScreen = (streamId: string) => data.streams?.[streamId] === 'screen'
+        for (const id of Object.keys(data.streams ?? {})) if (isScreen(id)) this.remoteStreams[soundOf(id)] = 'screen'
         const mids = new Set([this.screenAudio?.mid, this.musicTx?.mid].filter((m): m is string => !!m))
         const sdp = data.description.sdp ?? ''
         const description: RTCSessionDescriptionInit = {
           type: data.description.type,
-          sdp: tuneScreenOpus(this.family ? keepFamily(sdp, this.family) : sdp, mids),
+          sdp: tuneCeiling(
+            tuneScreenOpus(splitScreenSound(this.family ? keepFamily(sdp, this.family) : sdp, isScreen), mids),
+            BANDWIDTH_CEILING / 1000,
+          ),
         }
         const readyForOffer = !this.makingOffer && (this.pc.signalingState === 'stable' || this.settingAnswer)
         const collision = description.type === 'offer' && !readyForOffer
@@ -473,9 +533,9 @@ export class Peer {
         }
         return
       case 'watch':
-        return this.events.watchRequest(true)
+        return this.events.watchRequest(true, data.again === true)
       case 'unwatch':
-        return this.events.watchRequest(false)
+        return this.events.watchRequest(false, data.again === true)
       case 'screen-sfu':
         return this.events.screenSfu(
           data.session && typeof data.video === 'string' ? { session: data.session, video: data.video, audio: data.audio ?? null } : null,
@@ -605,6 +665,7 @@ export class Peer {
   sendScreen(stream: MediaStream | null, options: VideoSendOptions | null) {
     return this.serial(async () => {
       this.videoOptions = options
+      this.keepSharp(true)
       if (stream) this.localStreams[stream.id] = 'screen'
       const video = stream?.getVideoTracks()[0] ?? null
       const audio = stream?.getAudioTracks()[0] ?? null
@@ -686,6 +747,7 @@ export class Peer {
   async updateVideo(options: VideoSendOptions) {
     if (!this.screenVideo?.sender.track) return
     this.videoOptions = options
+    this.keepSharp(false)
     try {
       this.screenVideo.setCodecPreferences(codecOrder(options.codec))
     } catch {
@@ -694,9 +756,22 @@ export class Peer {
     await this.applyVideoParameters()
   }
 
+  /** Liga, ajusta ou desliga o cuidado com a nitidez, conforme o que está sendo enviado. */
+  private keepSharp(opening: boolean) {
+    const options = this.videoOptions
+    if (opening || options?.mode !== 'motion') {
+      this.sharp?.stop()
+      this.sharp = null
+    }
+    if (options?.mode !== 'motion') return
+    if (this.sharp) this.sharp.wanted = options.bitrate
+    else this.sharp = new SharpKeeper(() => this.screenVideo?.sender, options.bitrate, () => void this.applyVideoParameters())
+  }
+
   private async applyVideoParameters() {
     const sender = this.screenVideo?.sender
-    if (sender?.track && this.videoOptions) await applyVideoParameters(sender, this.videoOptions)
+    if (!sender?.track || !this.videoOptions) return
+    await applyVideoParameters(sender, { ...this.videoOptions, mode: this.sharp?.mode ?? this.videoOptions.mode, scale: this.sharp?.scale })
   }
 
   async linkStats(): Promise<LinkStats> {
@@ -789,6 +864,7 @@ export class Peer {
   close() {
     this.closed = true
     if (this.restartTimer) clearTimeout(this.restartTimer)
+    this.sharp?.stop()
     this.dropBoost()
     this.audio.srcObject = null
     this.musicAudio.srcObject = null

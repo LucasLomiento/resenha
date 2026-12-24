@@ -25,4 +25,10 @@ export default {
     // O selo do Pioneiro (a primeira pessoa que chegou), com o texto que o dono escreveu pra ele.
     pioneer: 'Melhor amigo do dono do Resenha, o cara mais pika que já conheci. Às vezes puto demais, às vezes puta demais.',
   } satisfies Record<Badge, string>,
+  /** Campo de senha (o rótulo já diz que é a senha). */
+  textField: {
+    show: 'Mostrar',
+    hide: 'Esconder',
+    capsLock: 'O Caps Lock está ligado.',
+  },
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { client } from '../lib/client.svelte'
   import { otherRtt } from '../lib/call.svelte'
-  import { listDevices, namedDevices } from '../lib/devices'
+  import { isMissing, listDevices, namedDevices } from '../lib/devices'
   import { describeAccelerator } from '../lib/shortcuts'
   import { m } from '../lib/i18n.svelte'
   import { micProfile, setMicProfile } from '../lib/mic-profile'
@@ -64,7 +64,7 @@
     }
     return [
       { kind: 'label', label: d.input },
-      { label: d.systemDefault, checked: settings.inputDevice === 'default', onselect: pick('default') },
+      { label: d.systemDefault, checked: settings.inputDevice === 'default' || isMissing(inputs, settings.inputDevice), onselect: pick('default') },
       ...namedDevices(inputs).map((device) => ({ label: device.label || d.microphone, checked: settings.inputDevice === device.deviceId, onselect: pick(device.deviceId) })),
       { kind: 'separator' },
       { kind: 'label', label: d.profile },
@@ -84,7 +84,7 @@
     }
     return [
       { kind: 'label', label: d.output },
-      { label: d.systemDefault, checked: settings.outputDevice === 'default', onselect: pick('default') },
+      { label: d.systemDefault, checked: settings.outputDevice === 'default' || isMissing(outputs, settings.outputDevice), onselect: pick('default') },
       ...namedDevices(outputs).map((device) => ({ label: device.label || d.speaker, checked: settings.outputDevice === device.deviceId, onselect: pick(device.deviceId) })),
       { kind: 'separator' },
       { label: d.voiceSettings, icon: 'settings', onselect: () => (ui.settings = 'voice') },

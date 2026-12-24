@@ -7,8 +7,10 @@
 // servidor guarda a chave e repassa (server/src/media.ts).
 
 import type { Api } from './api'
-import { applyVideoParameters, codecOrder, videoStatsFrom, type SfuScreen, type StatsMark, type VideoSendOptions, type VideoStats } from './peer'
-import { tuneScreenOpus } from './sdp'
+import { applyVideoParameters, BANDWIDTH_CEILING, codecOrder, videoStatsFrom, type SfuScreen, type StatsMark, type VideoSendOptions, type VideoStats } from './peer'
+import { splitScreenSound, tuneScreenOpus, tuneCeiling } from './sdp'
+import { SharpKeeper } from './sharpness'
+import { ScreenMonitor } from './stream-health'
 
 const STUN: RTCIceServer = { urls: 'stun:stun.cloudflare.com:3478' }
 /** Se a conexão com o SFU não abrir nisso, desiste (e a tela segue direta). */
@@ -54,6 +56,7 @@ export type SfuRoom = { guild: string; channel: string }
 export class SfuPublisher {
   private mark: StatsMark = { bytes: 0, at: 0, jbDelay: 0, jbCount: 0 }
   private closed = false
+  private sharp: SharpKeeper | null = null
 
   private constructor(
     private api: Api,
@@ -62,8 +65,8 @@ export class SfuPublisher {
     private video: RTCRtpTransceiver,
     private mids: string[],
     readonly info: SfuScreen,
-    /** Codec negociado no começo: quem assiste puxou com ele, então não muda no meio. */
-    private codec: VideoSendOptions['codec'],
+    /** O codec fica o negociado no começo: quem assiste puxou com ele. */
+    private options: VideoSendOptions,
   ) {}
 
   static async start(api: Api, room: SfuRoom, stream: MediaStream, options: VideoSendOptions, ice: RTCIceServer[]): Promise<SfuPublisher> {
@@ -84,7 +87,8 @@ export class SfuPublisher {
       const tracks = [{ mid: video.mid!, trackName: SCREEN_VIDEO }, ...(audio ? [{ mid: audio.mid!, trackName: SCREEN_AUDIO }] : [])]
       const { sdp } = await api.sfuPush(session, pc.localDescription!.sdp, tracks)
       // Som da tela em estéreo e com bitrate de música (quem recebe põe o estéreo na ponta dele).
-      await pc.setRemoteDescription({ type: 'answer', sdp: audio ? tuneScreenOpus(sdp, new Set([audio.mid!])) : sdp })
+      const tuned = tuneCeiling(sdp, BANDWIDTH_CEILING / 1000)
+      await pc.setRemoteDescription({ type: 'answer', sdp: audio ? tuneScreenOpus(tuned, new Set([audio.mid!])) : tuned })
       await applyVideoParameters(video.sender, options)
       if (audio) {
         const params = audio.sender.getParameters()
@@ -95,7 +99,9 @@ export class SfuPublisher {
       }
       await connected(pc)
       const info = { session: session.sessionId, video: SCREEN_VIDEO, audio: audio ? SCREEN_AUDIO : null }
-      return new SfuPublisher(api, pc, session, video, tracks.map((t) => t.mid), info, options.codec)
+      const publisher = new SfuPublisher(api, pc, session, video, tracks.map((t) => t.mid), info, options)
+      await publisher.updateVideo(options)
+      return publisher
     } catch (err) {
       pc.close()
       throw err
@@ -108,7 +114,18 @@ export class SfuPublisher {
    * o codec antigo com o Cloudflare) não decodificaria mais.
    */
   async updateVideo(options: VideoSendOptions) {
-    if (!this.closed) await applyVideoParameters(this.video.sender, { ...options, codec: this.codec })
+    if (this.closed) return
+    this.options = { ...options, codec: this.options.codec }
+    if (options.mode !== 'motion') {
+      this.sharp?.stop()
+      this.sharp = null
+    } else if (this.sharp) this.sharp.wanted = options.bitrate
+    else this.sharp = new SharpKeeper(() => this.video.sender, options.bitrate, () => void this.applyParameters())
+    await this.applyParameters()
+  }
+
+  private async applyParameters() {
+    if (!this.closed) await applyVideoParameters(this.video.sender, { ...this.options, mode: this.sharp?.mode ?? this.options.mode, scale: this.sharp?.scale })
   }
 
   async videoStats(): Promise<VideoStats | null> {
@@ -122,6 +139,7 @@ export class SfuPublisher {
   close() {
     if (this.closed) return
     this.closed = true
+    this.sharp?.stop()
     this.pc.close()
     void this.api.sfuClose(this.session, this.mids).catch(() => {})
   }
@@ -130,6 +148,7 @@ export class SfuPublisher {
 /** Quem assiste: puxa a tela de quem publicou. */
 export class SfuViewer {
   readonly stream = new MediaStream()
+  monitor = new ScreenMonitor()
   private mark: StatsMark = { bytes: 0, at: 0, jbDelay: 0, jbCount: 0 }
   private counted = 0
   private closed = false
@@ -155,7 +174,7 @@ export class SfuViewer {
       const pulled = await api.sfuPull(session, remote)
       if (!pulled.sdp) throw new Error('o SFU não mandou a oferta')
       viewer.mids = pulled.tracks.map((t) => t.mid)
-      await pc.setRemoteDescription({ type: 'offer', sdp: pulled.sdp })
+      await pc.setRemoteDescription({ type: 'offer', sdp: splitScreenSound(pulled.sdp, () => true) })
       const answer = await pc.createAnswer()
       // Quem recebe precisa de stereo=1 no SDP dele, senão o som da tela chega mono.
       const audioMid = pulled.tracks.find((t) => t.trackName === info.audio)?.mid
@@ -173,6 +192,13 @@ export class SfuViewer {
 
   async videoStats(): Promise<VideoStats | null> {
     return this.closed ? null : videoStatsFrom(await this.pc.getStats(), 'inbound', this.mark)
+  }
+
+  /** Ficou presa no atraso (ou travou) e vale puxar de novo? */
+  async stuck(): Promise<boolean> {
+    if (this.closed) return false
+    const receiver = (kind: string) => this.pc.getReceivers().find((r) => r.track.kind === kind)
+    return this.monitor.stuck({ video: receiver('video'), audio: receiver('audio') })
   }
 
   /** Bytes recebidos do SFU desde a última vez que contou (pra cota do mês). */

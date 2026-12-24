@@ -1,3 +1,4 @@
+import { findLinks } from '../../shared/links'
 import type { Embed } from '../../shared/protocol'
 import { signProxyUrl } from './auth'
 
@@ -9,26 +10,25 @@ const HOUR = 3_600_000
 const MAX_HTML = 512 * 1024
 const cache = new Map<string, { at: number; embed: Embed | null }>()
 
-/** Links da mensagem que viram prévia (até 3). Link entre <…> não vira, como no Discord. */
+/**
+ * Links da mensagem que viram prévia (até 3), com ou sem `https://` escrito. Link entre <…> não vira,
+ * como no Discord, nem o que está num ||spoiler|| (a prévia contaria o segredo).
+ */
 export function extractUrls(content: string): string[] {
-  const text = content.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ')
-  const out: string[] = []
-  for (const match of text.matchAll(/<?https?:\/\/[^\s<>"'`]+>?/gi)) {
-    let raw = match[0]
-    if (raw.startsWith('<') && raw.endsWith('>')) continue
-    raw = raw.replace(/^</, '').replace(/>$/, '')
-    // Pontuação no fim é da frase, não do link (parêntese só se estiver sobrando).
-    for (;;) {
-      const last = raw.at(-1)
-      if (last && '.,;:!?\'"]}'.includes(last)) raw = raw.slice(0, -1)
-      else if (last === ')' && (raw.match(/\(/g)?.length ?? 0) < (raw.match(/\)/g)?.length ?? 0)) raw = raw.slice(0, -1)
-      else break
-    }
-    if (raw.length > 2000 || out.includes(raw)) continue
-    out.push(raw)
-    if (out.length === 3) break
+  const text = content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/<[^\s<>]+>/g, ' ')
+    .replace(/\|\|[\s\S]+?\|\|/g, ' ')
+  // O mesmo endereço escrito de dois jeitos (`site.com` e `https://site.com/`) é uma prévia só.
+  const out = new Map<string, string>()
+  for (const { url } of findLinks(text)) {
+    if (url.length > 2000) continue
+    const href = new URL(url).href
+    if (!out.has(href)) out.set(href, url)
+    if (out.size === 3) break
   }
-  return out
+  return [...out.values()]
 }
 
 function privateIPv4(host: string): boolean {

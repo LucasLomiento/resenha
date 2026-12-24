@@ -1,15 +1,18 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import type { InvitePreview } from '../../../../shared/protocol'
   import { Api } from '../lib/api'
-  import { client, DEFAULT_SERVER, inviteCode } from '../lib/client.svelte'
+  import { client, DEFAULT_SERVER } from '../lib/client.svelte'
   import { m } from '../lib/i18n.svelte'
+  import { inviteCode } from '../lib/invite'
   import { Avatar, Button, Icon, Mascot, TextField } from './kit'
   import Showcase from './login/Showcase.svelte'
+  import Version from './login/Version.svelte'
 
   const server = DEFAULT_SERVER
   let mode = $state<'login' | 'register'>('login')
   let username = $state('')
+  let usernameInput = $state<HTMLInputElement>()
   let name = $state('')
   let password = $state('')
   let invite = $state(client.pendingInvite ?? '')
@@ -51,9 +54,13 @@
           : t.inviteSignup,
   )
 
+  /** O servidor já disse como está o cadastro (sem isso, a tela pede convite mesmo com ele aberto). */
+  let checked = false
+
   async function checkServer() {
     try {
       const status = await new Api(server).status()
+      checked = true
       needsInvite = status.needsInvite
       open = status.signup === 'open'
       // Com o cadastro aberto o needsInvite também vem false, mas aí a plataforma já tem dono:
@@ -66,6 +73,17 @@
       // erro aparece no envio
     }
   }
+
+  // Abriram um link de convite com esta tela já aberta: o código entra no campo (e, se a pessoa
+  // ainda não começou a preencher, a aba "Criar conta" abre).
+  $effect(() => {
+    const code = client.pendingInvite
+    if (!code) return
+    untrack(() => {
+      invite = code
+      if (!chosen && !username) mode = 'register'
+    })
+  })
 
   // Convite colado (código ou link): mostra pra onde a pessoa vai entrar.
   let lastCode = ''
@@ -88,13 +106,16 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault()
+    if (busy) return
     busy = true
     error = ''
     try {
       const api = new Api(server)
+      // O app mostra o nome de usuário com @ em todo lugar: digitado assim, vale igual.
+      const handle = username.trim().replace(/^@/, '')
       let auth
       if (mode === 'login') {
-        auth = await api.login(username.trim(), password)
+        auth = await api.login(handle, password)
       } else {
         const code = inviteCode(invite)
         // Cadastro aberto sem convite: a verificação anti-robô abre numa janelinha.
@@ -104,8 +125,8 @@
           return
         }
         auth = await api.register({
-          username: username.trim().toLowerCase(),
-          name: name.trim() || username.trim(),
+          username: handle.toLowerCase(),
+          name: name.trim() || handle,
           password,
           invite: code || undefined,
           turnstileToken: turnstileToken ?? undefined,
@@ -136,8 +157,18 @@
   // sem contas, confere de novo: alguém pode criar a primeira nesse meio-tempo.
   onMount(() => {
     checkServer()
+    // Já dá pra digitar (no celular não: o teclado cobriria a tela de entrada).
+    if (!client.platform?.mobile) usernameInput?.focus({ preventScroll: true })
     const timer = setInterval(() => empty && checkServer(), 4000)
-    return () => clearInterval(timer)
+    // Abriu sem internet: pergunta de novo quando ela voltar (e de vez em quando, se o sistema não avisar).
+    const again = () => void (checked || checkServer())
+    const slow = setInterval(again, 20_000)
+    window.addEventListener('online', again)
+    return () => {
+      clearInterval(timer)
+      clearInterval(slow)
+      window.removeEventListener('online', again)
+    }
   })
 </script>
 
@@ -186,6 +217,7 @@
         label={t.username}
         size="lg"
         bind:value={username}
+        bind:input={usernameInput}
         autocomplete="username"
         required
         minlength={2}
@@ -228,7 +260,7 @@
       {mode === 'login' ? t.submit : t.register}
     </Button>
   </form>
-
+  <Version />
   </div>
 </div>
 

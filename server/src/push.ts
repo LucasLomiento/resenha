@@ -3,6 +3,8 @@
 // Worker assina um JWT, troca por um token de acesso do Google (vale 1 h) e manda. Sem a chave,
 // nada sai e o app do celular avisa só com ele aberto (como antes).
 
+import { looksLikeSite } from '../../shared/links'
+
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const SCOPE = 'https://www.googleapis.com/auth/firebase.messaging'
 
@@ -227,7 +229,8 @@ export class Pusher {
 
 /**
  * Texto da mensagem pro push: menções viram @nome, #canal e @cargo (quem não conhece, "…"),
- * spoiler fica escondido (aparece na tela de bloqueio) e o anexo vira o nome dele (como no app).
+ * spoiler fica escondido (aparece na tela de bloqueio), `[nome](link)` fica só o nome e o anexo vira
+ * o nome dele (como no app).
  */
 export function pushBody(
   content: string,
@@ -240,6 +243,8 @@ export function pushBody(
     .replace(/<@&([\w-]{1,64})>/g, (_, id: string) => `@${names.role?.(id) ?? '…'}`)
     .replace(/<#([\w-]{1,64})>/g, (_, id: string) => `#${names.channel?.(id) ?? '…'}`)
     .replace(/\|\|([\s\S]+?)\|\|/g, '▒▒▒')
+    // Nome que parece outro site fica como foi escrito, com o endereço à mostra.
+    .replace(/\[([^[\]\n]{1,300})\]\(<?https?:\/\/[^\s<>()]+>?\)/gi, (whole, name: string) => (looksLikeSite(name) ? whole : name))
     .trim()
   if (clean) return clean.length > 300 ? `${clean.slice(0, 299)}…` : clean
   const first = attachments[0]

@@ -18,6 +18,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright-core'
+import { chatChecks } from './chat-checks.mjs'
 import { TRACKS, startFakeSpotify } from './fake-spotify.mjs'
 import { startServer } from './local-server.mjs'
 
@@ -912,6 +913,8 @@ try {
   )
   await shot(b, 'enquete-encerrada')
 
+  await chatChecks({ a, b, check, shot })
+
   // Anexo.
   const png = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -1187,6 +1190,29 @@ try {
   const speaking = await a.page.locator('.member', { hasText: 'Duarte' }).locator('.avatar.speaking').count()
   check(speaking === 1, 'A vê o indicador de fala de B')
 
+  // Fone religado no meio da call: o microfone volta pro escolhido, e A continua ouvindo B.
+  const headset = await b.page.evaluate(async () => {
+    const call = window.__call
+    const devices = navigator.mediaDevices
+    const list = devices.enumerateDevices
+    const before = call.mic
+    const replug = async (label) => {
+      devices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'default', groupId: 'x', label, toJSON: () => ({}) }]
+      devices.dispatchEvent(new Event('devicechange'))
+      await new Promise((r) => setTimeout(r, 1600))
+    }
+    await replug('Fone de teste')
+    const back = call.mic
+    await replug('Fone de teste')
+    const same = call.mic === back
+    devices.enumerateDevices = list
+    const sent = call.peerList[0].pc.getSenders().some((s) => s.track === call.mic.track)
+    return { reopened: back !== before, same, sent }
+  })
+  await a.page.waitForTimeout(800)
+  const talking = await a.page.locator('.member', { hasText: 'Duarte' }).locator('.avatar.speaking').count()
+  check(headset.reopened && headset.same && headset.sent && talking === 1, `microfone religado no meio da call volta sozinho (${JSON.stringify(headset)}, fala=${talking})`)
+
   // Rota da conexão direta: presa só no IPv4 (ou só no IPv6), a conexão é refeita só com essa
   // família e a voz volta em seguida; solta, volta pro caminho de antes. (Refazer o ICE não
   // basta: o Chromium não larga o caminho antigo, que tem prioridade.) Só com IPv4 e IPv6 na máquina.
@@ -1438,6 +1464,44 @@ try {
   const med = median(delays)
   const p95 = [...delays].sort((x, y) => x - y)[Math.floor(delays.length * 0.95)]
   check(delays.length > 30, `atraso de ponta a ponta (${delays.length} quadros)`, `mediana ${med} ms, p95 ${p95} ms, ${width}x${height}`)
+  if (!viaSfu) {
+    // Tela presa no atraso: o app pede de novo sozinho. Aqui o pedido é forçado, e o que se confere é
+    // que ele passa despercebido: mesma imagem no lugar, sem piscar, e pra quem transmite ninguém saiu.
+    const fewest = a.page.evaluate(async () => {
+      let fewest = Infinity
+      for (const end = Date.now() + 4000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) fewest = Math.min(fewest, window.__call.viewerCount)
+      return fewest
+    })
+    const again = await b.page.evaluate(async () => {
+      const video = document.querySelector('.stream video')
+      const { srcObject, videoWidth: width } = video
+      const peer = window.__call.peers.get(window.__call.watching)
+      let last = performance.now()
+      let gap = 0
+      let frames = 0
+      let blank = false
+      let on = true
+      const tick = () => {
+        gap = Math.max(gap, performance.now() - last)
+        last = performance.now()
+        frames++
+        if (on) video.requestVideoFrameCallback(tick)
+      }
+      video.requestVideoFrameCallback(tick)
+      await peer.refreshScreen()
+      frames = 0
+      for (const end = Date.now() + 3000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) blank ||= !video.videoWidth
+      on = false
+      const now = document.querySelector('.stream video')
+      return { gap: Math.round(gap), frames, blank, same: now === video && now.srcObject === srcObject, sound: srcObject.getAudioTracks().some((t) => !t.muted), before: width, after: now.videoWidth }
+    })
+    const viewers = await fewest
+    check(
+      again.frames > 30 && again.gap < 2000 && !again.blank && again.same && again.after >= again.before && viewers === 1,
+      'pedir a tela de novo (pra zerar o atraso) não pisca nem conta como saída',
+      JSON.stringify({ ...again, viewers }),
+    )
+  }
   await b.page.getByRole('button', { name: 'Estatísticas', exact: true }).click({ force: true })
   await b.page.locator('.stats').waitFor()
   await b.page.waitForTimeout(2500)

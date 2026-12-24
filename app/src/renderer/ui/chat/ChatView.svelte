@@ -4,10 +4,11 @@
   import { client } from '../../lib/client.svelte'
   import { formatDay } from '../../lib/format'
   import { around, m } from '../../lib/i18n.svelte'
+  import { acceleratorFrom } from '../../lib/shortcuts'
   import { toggleMembers, ui } from '../../lib/ui.svelte'
   import BackButton from '../BackButton.svelte'
   import MemberList from '../guild/MemberList.svelte'
-  import { Avatar, Button, EmptyState, Icon, IconButton, layer, Spinner } from '../kit'
+  import { Avatar, Button, EmptyState, Icon, IconButton, layer, layerOpen, Spinner } from '../kit'
   import ProfileBody from '../profile/ProfileBody.svelte'
   import Composer from './Composer.svelte'
   import MessageItem from './Message.svelte'
@@ -36,6 +37,8 @@
   const peer = $derived(target?.dm?.user ?? null)
   const peerPresence = $derived(peer ? client.presenceOf(peer.id) : null)
   const t = $derived(m.chat.view)
+  /** O dia de hoje: muda à meia-noite, e o "Hoje" de ontem vira "Ontem" com o app aberto. */
+  const today = $derived(new Date(client.now).toDateString())
 
   let scroller = $state<HTMLDivElement>()
   /** O que rola dentro do chat (mensagens, prévias, imagens): cresce sem a caixa mudar de tamanho. */
@@ -252,6 +255,8 @@
   }
 
   function onDrop(event: DragEvent) {
+    // Texto arrastado pra caixa entra nela sozinho.
+    if (!event.dataTransfer?.types.includes('Files')) return
     event.preventDefault()
     clearTimeout(dragTimer)
     dragging = false
@@ -260,6 +265,21 @@
   }
 
   $effect(() => () => clearTimeout(dragTimer))
+
+  /** Digitou ou colou sem nenhum campo em foco (clicou numa mensagem, fechou um menu): vai pra caixa de texto. */
+  function onWindowKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.altKey || client.platform?.mobile || client.view !== 'chat' || !target?.canSend || layerOpen()) return
+    const command = event.ctrlKey || event.metaKey
+    const paste = command && event.key.toLowerCase() === 'v'
+    // O espaço e o Enter são do botão em foco; "Dead" é o acento, que vem antes da letra.
+    const types = !command && event.key !== ' ' && (event.key.length === 1 || event.key === 'Dead')
+    if (!paste && !types) return
+    if (document.activeElement?.closest('input, textarea, select, video, audio, [contenteditable], [role="dialog"], [role="menu"], [role="slider"]')) return
+    // A tecla do apertar pra falar não é texto.
+    const talk = client.desktop?.shortcuts['push-to-talk']
+    if (talk && acceleratorFrom(event, true) === talk) return
+    composer?.focus()
+  }
 
   function submitSearch(event: KeyboardEvent) {
     if (event.key === 'Enter') searchQuery = searchText.trim()
@@ -271,6 +291,8 @@
     }
   }
 </script>
+
+<svelte:window onkeydown={onWindowKey} />
 
 {#if target}
   <div class="pane" class:with-aside={!!aside}>
@@ -349,7 +371,7 @@
 
         {#each messages as message, i (message.id)}
           {#if i === 0 || !sameDay(messages[i - 1], message)}
-            <div class="day" role="separator"><span>{formatDay(message.createdAt)}</span></div>
+            <div class="day" role="separator"><span>{formatDay(message.createdAt, new Date(today))}</span></div>
           {/if}
           {#if message.id === firstNew}
             <div class="new-divider" role="separator"><span>{t.newMessages}</span></div>
@@ -362,6 +384,8 @@
             highlighted={highlighted === message.id}
             onreply={(m) => (replyTo = m)}
             onjump={jumpTo}
+            onedited={() => !client.platform?.mobile && composer?.focus()}
+            {today}
           />
         {/each}
         </div>

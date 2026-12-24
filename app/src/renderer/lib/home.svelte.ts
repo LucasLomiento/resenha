@@ -43,6 +43,8 @@ export interface HomeHost {
   guildLeft(guildId: string, reason: 'left' | 'kicked' | 'banned' | 'deleted'): void
   incoming(channelId: string, message: Message): void
   viewing(channelId: string): boolean
+  /** A conversa saiu da lista (fechada aqui ou em outro aparelho). */
+  dmClosed(channelId: string): void
   callState(channelId: string): void
   callEnded(channelId: string): void
   ringing(channelId: string, from: string, video: boolean): void
@@ -303,6 +305,7 @@ export class HomeState {
 
       case 'dm.closed':
         this.dms = this.dms.filter((d) => d.id !== msg.channelId)
+        this.host.dmClosed(msg.channelId)
         return
 
       case 'dm.message': {
@@ -575,8 +578,8 @@ export class HomeState {
     }, 15_000)
   }
 
-  editMessage(channelId: string, id: string, content: string) {
-    this.send({ t: 'dm.edit', channelId, id, content })
+  editMessage(channelId: string, id: string, content: string): boolean {
+    return this.send({ t: 'dm.edit', channelId, id, content })
   }
 
   deleteMessage(channelId: string, id: string) {

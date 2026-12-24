@@ -121,9 +121,10 @@
   }
 
   async function call() {
-    await client.openDm(userId)
+    // Se a conversa não abriu (a pessoa não aceita mensagens), não liga: a rota ainda pode ser a de outra pessoa.
+    const channelId = await client.openDm(userId)
     onaction?.()
-    if (client.route.kind === 'dm') client.startDmCall(client.route.channelId)
+    if (channelId) client.startDmCall(channelId)
   }
 </script>
 
@@ -161,7 +162,7 @@
           aria-label={t.nickLabel}
           data-own-escape
           onkeydown={(e) => {
-            if (e.key === 'Enter') saveNick()
+            if (e.key === 'Enter' && !e.isComposing) saveNick()
             if (e.key === 'Escape') {
               e.preventDefault()
               editingNick = false

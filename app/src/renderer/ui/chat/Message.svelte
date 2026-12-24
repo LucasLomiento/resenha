@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Attachment, Embed, Message } from '../../../../../shared/protocol'
+  import { MAX_MESSAGE_LENGTH, type Attachment, type Embed, type Message } from '../../../../../shared/protocol'
   import { client } from '../../lib/client.svelte'
   import { formatFull, formatSize, formatStamp, formatTime } from '../../lib/format'
   import { m } from '../../lib/i18n.svelte'
@@ -20,16 +20,22 @@
     target,
     grouped,
     highlighted = false,
+    today,
     onreply,
     onjump,
+    onedited,
   }: {
     message: Message
     target: ChatTarget
     grouped: boolean
     /** Acabou de pular pra ela (busca, fixadas, resposta). */
     highlighted?: boolean
+    /** O dia de hoje (`toDateString`), pro "Ontem" do horário. */
+    today: string
     onreply: (message: Message) => void
     onjump: (messageId: string) => void
+    /** Salvou ou cancelou a edição: o foco volta pra caixa de texto. */
+    onedited: () => void
   } = $props()
 
   const meId = $derived(client.me?.id ?? '')
@@ -69,9 +75,18 @@
   }
 
   function saveEdit() {
-    const content = toRaw(draft.trim(), draftTokens)
-    if (content !== message.content && (content || message.attachments.length)) target.edit(message.id, content)
+    const content = toRaw(draft.trim(), draftTokens, (sigil, name) => target.resolve(sigil, name))
+    if (content.length > MAX_MESSAGE_LENGTH) return client.toast(m.chat.composer.tooLong(MAX_MESSAGE_LENGTH))
+    // Sem conexão, a edição continua aberta: fechar perdia o que foi escrito.
+    if (content !== message.content && (content || message.attachments.length) && !target.edit(message.id, content)) return
+    stopEdit()
+    // Apagou o texto todo: é apagar a mensagem (pergunta antes).
+    if (!content && !message.attachments.length) remove()
+  }
+
+  function stopEdit() {
     editing = false
+    onedited()
   }
 
   function editKey(event: KeyboardEvent) {
@@ -80,7 +95,7 @@
       saveEdit()
     } else if (event.key === 'Escape') {
       event.preventDefault()
-      editing = false
+      stopEdit()
     }
   }
 
@@ -142,12 +157,36 @@
     menu = { items: memberMenu(target.guild, message.authorId, { x: event.clientX, y: event.clientY }), anchor: { x: event.clientX, y: event.clientY } }
   }
 
-  function messageMenu(event: MouseEvent) {
+  /** `image`: clicou em cima dela (copiar e baixar vêm antes do resto). */
+  function messageMenu(event: MouseEvent, image?: Attachment) {
     // Texto selecionado ou link: deixa o menu do sistema (copiar, abrir).
     if (window.getSelection()?.toString() || (event.target as HTMLElement).closest('a, textarea')) return
     event.preventDefault()
+    event.stopPropagation()
     const anchor = { x: event.clientX, y: event.clientY }
-    menu = { items: moreItems(anchor), anchor }
+    const items: MenuItem[] = image
+      ? [
+          // No celular não dá pra copiar imagem pelo navegador.
+          ...(mobile ? [] : [{ label: t.copyImage, icon: 'copy', onselect: () => void copyImage(image) } as const]),
+          { label: t.download, icon: 'download', onselect: () => void window.resenha.download(url(image.url)) },
+          { kind: 'separator' },
+        ]
+      : []
+    menu = { items: [...items, ...moreItems(anchor)], anchor }
+  }
+
+  /** Vai como PNG, o único formato de imagem que a área de transferência aceita. */
+  async function copyImage(image: Attachment) {
+    try {
+      const bitmap = await createImageBitmap(await (await fetch(url(image.url))).blob())
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+      canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
+      bitmap.close()
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': await canvas.convertToBlob() })])
+    } catch (err) {
+      console.error('[chat] não copiou a imagem', err)
+      client.toast(t.copyImageFailed)
+    }
   }
 
   const url = (path: string) => client.api?.url(path) ?? path
@@ -243,7 +282,7 @@
             ><span class={authorName.class} style={authorName.style}>{name}</span></button
           >
           <UserBadge badge={badgeOf(author)} size={15} />
-          <time class="stamp" use:tooltip={formatFull(message.createdAt)}>{formatStamp(message.createdAt)}</time>
+          <time class="stamp" use:tooltip={formatFull(message.createdAt)}>{formatStamp(message.createdAt, new Date(today))}</time>
           {#if message.pinned}<span class="pin" use:tooltip={t.pinned}><Icon name="pin" size={12} /></span>{/if}
         </div>
       {/if}
@@ -257,7 +296,7 @@
         ></textarea>
         {#if mobile}
           <div class="edit-actions">
-            <Button size="sm" variant="ghost" onclick={() => (editing = false)}>{m.common.cancel}</Button>
+            <Button size="sm" variant="ghost" onclick={stopEdit}>{m.common.cancel}</Button>
             <Button size="sm" variant="primary" onclick={saveEdit}>{m.common.save}</Button>
           </div>
         {:else}
@@ -285,7 +324,7 @@
 
       {#each message.attachments as a (a.id)}
         {#if IMAGE.test(a.type) && !broken[a.id]}
-          <button class="image" aria-label={t.openImage(a.name)} onclick={() => openImage(a)} style:aspect-ratio={ratio(a)} style:width={fitWidth(a, 420, 320)}>
+          <button class="image" aria-label={t.openImage(a.name)} onclick={() => openImage(a)} oncontextmenu={(e) => messageMenu(e, a)} style:aspect-ratio={ratio(a)} style:width={fitWidth(a, 420, 320)}>
             <img src={url(a.url)} alt={a.name} loading="lazy" draggable="false" onerror={() => (broken[a.id] = true)} />
           </button>
         {:else if AUDIO.test(a.type)}
@@ -305,7 +344,8 @@
         {/if}
       {/each}
 
-      {#each message.embeds as embed (embed.url)}
+      <!-- Pela posição: duas prévias podem ter o mesmo endereço (o link escrito de dois jeitos). -->
+      {#each message.embeds as embed, i (i)}
         {@const image = broken[embed.url] ? null : embedImage(embed)}
         {#if image || embed.title || embed.description}
           <div class="embed" class:only-image={!embed.title && !embed.description}>

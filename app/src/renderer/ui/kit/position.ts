@@ -60,8 +60,9 @@ export function place(
           : target.top + target.height / 2 - size.height / 2
   }
 
-  x = Math.min(Math.max(x, MARGIN), window.innerWidth - size.width - MARGIN)
-  y = Math.min(Math.max(y, MARGIN), window.innerHeight - size.height - MARGIN)
+  // Maior que a janela: fica o começo à vista (o fim é que sobra pra fora).
+  x = Math.max(Math.min(x, window.innerWidth - size.width - MARGIN), MARGIN)
+  y = Math.max(Math.min(y, window.innerHeight - size.height - MARGIN), MARGIN)
   return { x: Math.round(x), y: Math.round(y), side }
 }
 

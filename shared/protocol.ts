@@ -8,6 +8,8 @@
 
 export const MAX_MESSAGE_LENGTH = 4000
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+/** Anexos numa mensagem só (o que passar disso o servidor ignora). */
+export const MAX_ATTACHMENTS = 10
 export const HISTORY_PAGE = 50
 export const MAX_REACTIONS_PER_MESSAGE = 20
 export const MAX_PINS_PER_CHANNEL = 50
@@ -503,8 +505,9 @@ export type SignalData = (
       streams: Record<string, StreamKind>
     }
   | { kind: 'candidate'; candidate: IceCandidate | null }
-  | { kind: 'watch' }
-  | { kind: 'unwatch' }
+  /** `again` (1.19): larga e pede de novo em seguida, pra zerar o atraso. Quem compartilha não conta como saída. */
+  | { kind: 'watch'; again?: boolean }
+  | { kind: 'unwatch'; again?: boolean }
   /**
    * Quem compartilha passou a tela pelo SFU do Cloudflare (2 ou mais assistindo):
    * de onde puxar. `session: null` = voltou pra conexão direta.

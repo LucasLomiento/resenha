@@ -11,6 +11,7 @@ import type { Locale } from './i18n.svelte'
 import en from './i18n/en/settings'
 import es from './i18n/es/settings'
 import pt from './i18n/pt/settings'
+import { nearly } from './match'
 import type { SettingsPage } from './ui.svelte'
 
 export type SettingId = keyof typeof pt.search.entries
@@ -132,23 +133,6 @@ export function fold(text: string): string {
     .trim()
 }
 
-/** Quantas letras trocar, tirar ou pôr pra ir de `a` a `b` (para cedo passando de `max`). */
-function distance(a: string, b: string, max: number): number {
-  if (Math.abs(a.length - b.length) > max) return max + 1
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i]
-    let best = i
-    for (let j = 1; j <= b.length; j++) {
-      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
-      best = Math.min(best, row[j])
-    }
-    if (best > max) return max + 1
-    prev = row
-  }
-  return prev[b.length]
-}
-
 /** Quanto uma palavra da busca bate com as palavras de um texto (0 = não bate). */
 function wordScore(term: string, words: string[]): number {
   let best = 0
@@ -156,12 +140,7 @@ function wordScore(term: string, words: string[]): number {
     if (word === term) return 3
     if (word.startsWith(term)) best = Math.max(best, 2.5)
     else if (term.length >= 3 && word.includes(term)) best = Math.max(best, 1.5)
-    else if (term.length >= 4) {
-      // Erro de digitação: uma letra (duas nas palavras compridas), comparando com o começo da palavra.
-      const max = term.length >= 7 ? 2 : 1
-      const head = word.slice(0, term.length + 1)
-      if (distance(term, word, max) <= max || distance(term, head, max) <= max) best = Math.max(best, 1)
-    }
+    else if (nearly(term, word)) best = Math.max(best, 1)
   }
   return best
 }

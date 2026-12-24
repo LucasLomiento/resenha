@@ -12,6 +12,7 @@
   import { untrack, type Snippet } from 'svelte'
   import { m } from '../../lib/i18n.svelte'
   import { ui } from '../../lib/ui.svelte'
+  import { holdFocus } from './focus'
   import Icon from './Icon.svelte'
   import { layer } from './layers'
   import NavItem from './NavItem.svelte'
@@ -70,6 +71,7 @@
   }
 
   const closeLayer = (node: HTMLElement) => (inline ? undefined : layer(node, back))
+  const focusLayer = (node: HTMLElement) => (inline ? undefined : holdFocus(node))
 </script>
 
 <!-- Configurações em tela cheia, com a cara do app: navegação direto no fundo à esquerda e a
@@ -84,6 +86,7 @@
   aria-label={title}
   data-portal-root={inline ? undefined : ''}
   use:closeLayer
+  use:focusLayer
 >
     <nav class="settings-nav" aria-label={title}>
       {#if ui.compact}
@@ -147,6 +150,7 @@
     /* Abaixo de menus e modais: o que abre de dentro das configurações (confirmar, excluir conta,
        menu de ações) aparece por cima. */
     z-index: var(--z-settings);
+    outline: none;
     display: grid;
     grid-template-columns: clamp(232px, 20vw, 292px) minmax(0, 1fr);
     background:

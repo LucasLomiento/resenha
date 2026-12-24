@@ -22,4 +22,9 @@ export default {
     founder: 'Fundador de Resenha',
     pioneer: 'Mejor amigo del dueño de Resenha, el tipo más crack que conocí. A veces demasiado enojado, a veces demasiado puta.',
   },
+  textField: {
+    show: 'Mostrar',
+    hide: 'Ocultar',
+    capsLock: 'El Bloq Mayús está activado.',
+  },
 } satisfies typeof pt

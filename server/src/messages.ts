@@ -459,7 +459,7 @@ export class MessageStore {
 
   // ---------- Escrita ----------
 
-  /** Anexos que essa pessoa enviou e ainda não usou, entre os pedidos. */
+  /** Anexos que essa pessoa enviou e ainda não usou, entre os pedidos (e na ordem deles). */
   pendingAttachments(uploaderId: string, ids: string[]): string[] {
     if (ids.length === 0) return []
     return this.sql
@@ -470,6 +470,7 @@ export class MessageStore {
       )
       .toArray()
       .map((r) => r.id)
+      .sort((a, b) => ids.indexOf(a) - ids.indexOf(b))
   }
 
   insert(m: NewMessage, attachmentIds: string[], now = Date.now()): MessageRow {
@@ -488,14 +489,17 @@ export class MessageStore {
       m.nonce ?? null,
       m.poll ? JSON.stringify(m.poll) : null,
     )
-    if (attachmentIds.length > 0) {
+    // A hora passa a ser a ordem em que a pessoa anexou: pela do envio, a foto menor (que termina de
+    // subir antes) passava na frente.
+    attachmentIds.forEach((id, i) => {
       this.sql.exec(
-        `UPDATE attachments SET message_id = ? WHERE uploader_id = ? AND message_id IS NULL AND id ${IN_LIST}`,
+        'UPDATE attachments SET message_id = ?, created_at = ? WHERE id = ? AND uploader_id = ? AND message_id IS NULL',
         m.id,
+        now + i,
+        id,
         m.authorId,
-        list(attachmentIds),
       )
-    }
+    })
     this.index(m.id, m.content)
     return this.get(m.id)!
   }

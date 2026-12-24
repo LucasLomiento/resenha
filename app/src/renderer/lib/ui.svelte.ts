@@ -20,6 +20,28 @@ export type Anchor = HTMLElement | { x: number; y: number }
 /** Tela de celular: abaixo disso, a lista e o conteúdo aparecem um de cada vez. */
 const COMPACT = '(max-width: 720px)'
 
+/** Nada aberto por cima da tela. */
+const CLOSED = {
+  settings: null,
+  settingsTarget: null,
+  guildSettings: null,
+  channelSettings: null,
+  createChannel: null,
+  discordImport: null,
+  invite: null,
+  addServer: null,
+  profile: null,
+  switcher: false,
+  shortcutsHelp: false,
+  share: false,
+  camera: false,
+  sharePanel: false,
+  music: null,
+  recordingShortcut: false,
+  lightbox: null,
+  confirm: null,
+}
+
 export const ui = $state<{
   /** Celular (tela estreita): a lista de canais e o conteúdo ocupam a tela um de cada vez. */
   compact: boolean
@@ -43,8 +65,8 @@ export const ui = $state<{
   addServer: { step: 'choose' | 'create' | 'join'; code?: string } | null
   /** Cartão de perfil aberto. */
   profile: { userId: string; guildId: string | null; anchor: Anchor } | null
-  /** Ctrl+K: pular pra canal, conversa ou servidor. */
-  switcher: boolean
+  /** Ctrl+K: pular pra canal, conversa ou servidor ('@': já aberto nas pessoas). */
+  switcher: boolean | '@'
   /** Ctrl+/: lista de atalhos. */
   shortcutsHelp: boolean
   /** Lista de membros à direita (nos servidores). */
@@ -64,25 +86,8 @@ export const ui = $state<{
 }>({
   compact: matchMedia(COMPACT).matches,
   pane: 'nav',
-  settings: null,
-  settingsTarget: null,
-  guildSettings: null,
-  channelSettings: null,
-  createChannel: null,
-  discordImport: null,
-  invite: null,
-  addServer: null,
-  profile: null,
-  switcher: false,
-  shortcutsHelp: false,
   members: loadMembersPref(),
-  share: false,
-  camera: false,
-  sharePanel: false,
-  music: null,
-  recordingShortcut: false,
-  lightbox: null,
-  confirm: null,
+  ...CLOSED,
 })
 
 matchMedia(COMPACT).addEventListener('change', (event) => (ui.compact = event.matches))
@@ -112,8 +117,47 @@ export function openProfile(userId: string, guildId: string | null, anchor: Anch
   ui.profile = { userId, guildId, anchor }
 }
 
+/** As telas cheias, que cobrem o app inteiro. */
+const SCREENS = ['settings', 'guildSettings', 'channelSettings'] as const
+type Screen = (typeof SCREENS)[number]
+
+/** Telas cheias abertas que podem ter algo por salvar: `blocked` avisa a pessoa e devolve true. */
+const guards = new Map<Screen, () => boolean>()
+
+/** Uma tela cheia diz aqui se dá pra sair dela (no onMount: devolve o que desfaz). */
+export function guardScreen(screen: Screen, blocked: () => boolean): () => void {
+  guards.set(screen, blocked)
+  return () => {
+    if (guards.get(screen) === blocked) guards.delete(screen)
+  }
+}
+
+/**
+ * Indo pra uma conversa: o que cobre a tela sai da frente (senão a conversa abria atrás das
+ * configurações e parecia que nada tinha acontecido). Devolve false, sem fechar, se tem algo
+ * por salvar: a barra de salvar chacoalha.
+ */
+export function closeScreens(): boolean {
+  for (const screen of SCREENS) {
+    if (!ui[screen]) continue
+    if (guards.get(screen)?.()) return false
+    ui[screen] = null
+  }
+  ui.profile = null
+  ui.lightbox = null
+  ui.shortcutsHelp = false
+  return true
+}
+
+/** Saiu da conta: nada do que estava aberto sobra pra quem entrar depois. */
+export function closeEverything() {
+  Object.assign(ui, CLOSED)
+}
+
 /** Abre as configurações direto numa opção (busca nas configurações e Ctrl+K). */
 export function openSetting(entry: { id: string; page: SettingsPage }) {
+  // Vindo de outra página com algo por salvar: fica nela (trocar descartava a alteração calado).
+  if (ui.settings && ui.settings !== entry.page && guards.get('settings')?.()) return
   ui.settingsTarget = entry.id
   ui.settings = entry.page
 }

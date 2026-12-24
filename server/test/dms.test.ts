@@ -181,6 +181,12 @@ describe('mensagens privadas', () => {
     homeA.send({ t: 'dm.send', channelId, content: '', attachmentIds: [up.body.id], nonce: 'f' })
     expect((await homeB.next('dm.message')).message.attachments[0].name).toBe('s.txt')
 
+    // Vários: na ordem em que a pessoa anexou, não na ordem em que terminaram de subir.
+    const small = await upload(`/api/c/${encodeURIComponent(channelId)}/files`, owner.token, 'b', 'segundo.txt')
+    const big = await upload(`/api/c/${encodeURIComponent(channelId)}/files`, owner.token, 'a', 'primeiro.txt')
+    homeA.send({ t: 'dm.send', channelId, content: '', attachmentIds: [big.body.id, small.body.id], nonce: 'g' })
+    expect((await homeB.next('dm.message')).message.attachments.map((a: { name: string }) => a.name)).toEqual(['primeiro.txt', 'segundo.txt'])
+
     const third = await signup('zeca', await (async () => {
       const s = await guildSocket(guild.id, owner.token)
       await s.next('ready')

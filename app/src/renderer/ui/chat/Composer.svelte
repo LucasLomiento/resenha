@@ -1,15 +1,63 @@
 <script lang="ts" module>
-  /** Rascunho de cada conversa (fica na memória enquanto o app está aberto). */
-  const drafts = new Map<string, { text: string; tokens: Map<string, string> }>()
+  import type { Attachment } from '../../../../../shared/protocol'
+
+  interface Upload {
+    key: number
+    file: File
+    preview: string | null
+    progress: number
+    attachment: Attachment | null
+    /** Quando terminou de subir: o servidor apaga em um dia o anexo que ninguém enviou. */
+    uploadedAt: number
+    error: string | null
+    /** Diminuindo a imagem antes de enviar. */
+    preparing: boolean
+    abort: () => void
+  }
+
+  /** Rascunho de cada conversa, com os anexos (fica na memória enquanto o app está aberto). */
+  const drafts = new Map<string, { text: string; tokens: Map<string, string>; uploads: Upload[] }>()
+
+  /**
+   * Os anexos que ainda não saíram, de todas as conversas: o envio continua com outra conversa aberta
+   * (ou fora do chat), e o que não está mais aqui foi removido.
+   */
+  const live = new Map<number, Upload>()
+  let uploadKey = 0
+
+  /** De quem são os rascunhos: outra conta no mesmo app não recebe os da anterior. */
+  let owner: string | null = null
+
+  function claimDrafts(user: string | null) {
+    if (!user || user === owner) return
+    owner = user
+    drafts.clear()
+    for (const upload of live.values()) {
+      upload.abort()
+      drop(upload)
+    }
+  }
+
+  function update(key: number, patch: Partial<Upload>) {
+    const upload = live.get(key)
+    if (upload) Object.assign(upload, patch)
+  }
+
+  /** Saiu da caixa: removido, ou enviado. */
+  function drop(upload: Upload) {
+    live.delete(upload.key)
+    if (upload.preview) URL.revokeObjectURL(upload.preview)
+  }
 </script>
 
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { MAX_MESSAGE_LENGTH, MAX_UPLOAD_BYTES, type Attachment, type Message } from '../../../../../shared/protocol'
+  import { MAX_ATTACHMENTS, MAX_MESSAGE_LENGTH, MAX_UPLOAD_BYTES, type Message } from '../../../../../shared/protocol'
   import { client } from '../../lib/client.svelte'
-  import { emojiName, searchEmoji } from '../../lib/emoji'
+  import { emojiName, emojiNamed, searchEmoji } from '../../lib/emoji'
   import { formatSize } from '../../lib/format'
   import { around, m } from '../../lib/i18n.svelte'
+  import { parseInline } from '../../lib/markdown'
   import { compressImage } from '../../lib/media'
   import { VOICE_MAX_SECONDS, VoiceRecording, clock } from '../../lib/voice-note'
   import { Avatar, Icon, IconButton, Kbd, Spinner } from '../kit'
@@ -32,17 +80,7 @@
     onsent?: () => void
   } = $props()
 
-  interface Upload {
-    key: number
-    file: File
-    preview: string | null
-    progress: number
-    attachment: Attachment | null
-    error: string | null
-    /** Diminuindo a imagem antes de enviar. */
-    preparing: boolean
-    abort: () => void
-  }
+  untrack(() => claimDrafts(client.me?.id ?? null))
 
   let text = $state('')
   let tokens = new Map<string, string>()
@@ -52,9 +90,10 @@
   let emojiButton = $state<HTMLElement>()
   let emojiOpen = $state(false)
   let pollOpen = $state(false)
-  let uploadKey = 0
   /** Modo lento: até quando esperar pra mandar de novo. */
   let waitUntil = $state(0)
+  /** Enter com anexo ainda subindo: a mensagem sai quando ele terminar (continuar escrevendo cancela). */
+  let sendAfterUpload = $state(false)
 
   const uploading = $derived(uploads.some((u) => !u.attachment && !u.error))
   const waiting = $derived(Math.max(0, Math.ceil((waitUntil - client.now) / 1000)))
@@ -66,23 +105,34 @@
 
   // Trocou de conversa: guarda o rascunho desta e traz o da outra. Só quando o id muda de
   // verdade: a conversa pode chegar como um objeto novo com o mesmo id (e aí não pode
-  // apagar o que está sendo anexado, nem a gravação de voz em andamento).
+  // apagar a gravação de voz em andamento).
   let currentId = ''
   $effect(() => {
     const id = target.id
     untrack(() => {
       if (id === currentId) return
-      if (currentId) drafts.set(currentId, { text, tokens })
+      if (currentId) drafts.set(currentId, { text, tokens, uploads })
       const saved = drafts.get(id)
       text = saved?.text ?? ''
       tokens = saved?.tokens ?? new Map()
+      uploads = saved?.uploads ?? []
       currentId = id
-      clearUploads()
+      sendAfterUpload = false
+      cancelVoice()
       waitUntil = 0
       requestAnimationFrame(() => {
         resize()
         if (!mobile) input?.focus()
       })
+    })
+  })
+
+  // Terminou de subir com o Enter já dado. Com erro num anexo, a pessoa decide.
+  $effect(() => {
+    if (!sendAfterUpload || uploading) return
+    untrack(() => {
+      sendAfterUpload = false
+      if (!uploads.some((u) => u.error)) void send()
     })
   })
 
@@ -93,7 +143,10 @@
 
   export function addFiles(files: File[]) {
     if (!client.api || !target.canAttach) return
-    for (const original of files) {
+    const room = MAX_ATTACHMENTS - uploads.length
+    if (files.length > room) client.toast(m.chat.composer.tooManyFiles(MAX_ATTACHMENTS))
+    sendAfterUpload = false
+    for (const original of files.slice(0, room)) {
       const key = ++uploadKey
       const image = original.type.startsWith('image/')
       uploads.push({
@@ -104,8 +157,10 @@
         attachment: null,
         error: null,
         preparing: image,
+        uploadedAt: 0,
         abort: () => {},
       })
+      live.set(key, uploads[uploads.length - 1])
       startUpload(key, original)
     }
     input?.focus()
@@ -117,33 +172,34 @@
 
   /** Coloca um texto no cursor (emoji, menção). */
   export function insert(value: string) {
+    if (input) replace(input.selectionStart, input.selectionEnd, value)
+  }
+
+  /**
+   * Troca um trecho do campo como se tivesse sido digitado: o Ctrl+Z desfaz só isso. Mexer direto no
+   * valor apagava o histórico, e um emoji no fim impedia de desfazer o texto inteiro.
+   */
+  function replace(start: number, end: number, value: string) {
     if (!input) return
-    const start = input.selectionStart ?? text.length
-    const end = input.selectionEnd ?? text.length
-    text = text.slice(0, start) + value + text.slice(end)
-    // Logo que o texto novo chega na caixa (com rAF, quem digita rápido escrevia antes do cursor pular).
-    void tick().then(() => {
-      input?.focus()
-      input?.setSelectionRange(start + value.length, start + value.length)
-      resize()
-    })
+    input.focus()
+    input.setSelectionRange(start, end)
+    document.execCommand('insertText', false, value)
   }
 
   async function startUpload(key: number, original: File) {
-    // O destino é o de agora: trocar de conversa no meio limpa a lista, e o arquivo não vai pra outra.
+    // O destino é o de agora: trocar de conversa no meio não manda o arquivo pra outra.
     const dest = target
     // Imagem sempre vai diminuída (WebP, até 2560 px): a pessoa não precisa pensar nisso.
     const file = await compressImage(original)
-    const current = uploads.find((u) => u.key === key)
-    if (!current || !client.api) return // removido enquanto comprimia
+    if (!live.has(key) || !client.api) return // removido enquanto comprimia
     if (file.size > MAX_UPLOAD_BYTES) {
       return update(key, { preparing: false, error: m.chat.composer.tooBig(formatSize(MAX_UPLOAD_BYTES)) })
     }
     const size = await mediaSize(file)
-    if (!uploads.some((u) => u.key === key) || !client.api) return // removido (ou trocou de conversa) enquanto media
+    if (!live.has(key) || !client.api) return // removido enquanto media
     const job = client.api.upload(dest.uploadPath, file, (fraction) => update(key, { progress: fraction }), size)
     update(key, { file, preparing: false, abort: job.abort })
-    job.promise.then((attachment) => update(key, { attachment, progress: 1 })).catch((err: Error) => update(key, { error: err.message }))
+    job.promise.then((attachment) => update(key, { attachment, uploadedAt: Date.now(), progress: 1 })).catch((err: Error) => update(key, { error: err.message }))
   }
 
   /** Largura e altura da imagem (ou vídeo), pra o chat reservar o espaço certo. */
@@ -174,26 +230,13 @@
     return null
   }
 
-  function update(key: number, patch: Partial<Upload>) {
-    const upload = uploads.find((u) => u.key === key)
-    if (upload) Object.assign(upload, patch)
-  }
-
   function removeUpload(key: number) {
     const upload = uploads.find((u) => u.key === key)
     if (!upload) return
     upload.abort()
-    if (upload.preview) URL.revokeObjectURL(upload.preview)
+    drop(upload)
     uploads = uploads.filter((u) => u.key !== key)
-  }
-
-  function clearUploads() {
-    for (const u of uploads) {
-      u.abort()
-      if (u.preview) URL.revokeObjectURL(u.preview)
-    }
-    uploads = []
-    cancelVoice()
+    sendAfterUpload = false
   }
 
   // ---------- Mensagem de voz ----------
@@ -265,8 +308,8 @@
   $effect(() => () =>
     untrack(() => {
       destroyed = true
-      if (currentId) drafts.set(currentId, { text, tokens })
-      clearUploads()
+      if (currentId) drafts.set(currentId, { text, tokens, uploads })
+      cancelVoice()
     }),
   )
 
@@ -326,10 +369,23 @@
   }
 
   async function send() {
-    if (!canSend) return
+    if (!canSend) {
+      sendAfterUpload = uploading && target.canSend && waiting === 0
+      return
+    }
     const typed = text.trim()
-    const content = toRaw(typed, tokens)
+    const content = toRaw(typed, tokens, (sigil, name) => target.resolve(sigil, name))
     if (content.length > MAX_MESSAGE_LENGTH) return client.toast(m.chat.composer.tooLong(MAX_MESSAGE_LENGTH))
+    // Rascunho de ontem: o servidor já apagou (ou vai apagar) o arquivo. Sobe de novo, e aí a mensagem sai.
+    const expired = uploads.filter((u) => u.attachment && Date.now() - u.uploadedAt > 23 * 3_600_000)
+    if (expired.length) {
+      for (const u of expired) {
+        update(u.key, { attachment: null, progress: 0 })
+        void startUpload(u.key, u.file)
+      }
+      sendAfterUpload = true
+      return
+    }
     const dest = target
     const sent = uploads.filter((u) => u.attachment)
     const ids = sent.map((u) => u.attachment!.id)
@@ -347,7 +403,7 @@
     onsent?.()
     try {
       await dest.send(content, ids, reply?.id ?? null)
-      for (const u of sent) if (u.preview) URL.revokeObjectURL(u.preview)
+      sent.forEach(drop)
     } catch (err) {
       // Não foi: texto, anexos e resposta voltam pro campo (se a pessoa não começou outro).
       if (dest.id === currentId && !destroyed) {
@@ -360,9 +416,11 @@
         if (!replyTo) replyTo = reply
         waitUntil = 0
       } else {
-        // Já está em outra conversa: o texto fica no rascunho da conversa de antes.
-        if (!drafts.get(dest.id)?.text) drafts.set(dest.id, { text: typed, tokens: sentTokens })
-        for (const u of sent) if (u.preview) URL.revokeObjectURL(u.preview)
+        // Já está em outra conversa: o texto e os anexos ficam no rascunho da conversa de antes.
+        const draft = drafts.get(dest.id) ?? { text: '', tokens: new Map(), uploads: [] }
+        if (!draft.text) Object.assign(draft, { text: typed, tokens: sentTokens })
+        draft.uploads = [...sent, ...draft.uploads]
+        drafts.set(dest.id, draft)
       }
       client.toast((err as Error).message || m.chat.composer.sendFailed)
     }
@@ -393,11 +451,22 @@
     if (caret < 0) return null
     const before = text.slice(0, caret)
     const match = /(^|\s)([@#:])([\p{L}\p{N}_.-]*)$/u.exec(before)
-    if (!match) return null
+    if (!match) return spacedName(before)
     const [, , sigil, query] = match
     if (sigil === ':' && query.length < 2) return null
     return { sigil, query: query.toLowerCase(), start: before.length - query.length - 1 }
   })
+
+  /** "@ana pau": nome com espaço. Some sozinho quando ninguém tem esse nome (aí é só a frase seguindo). */
+  function spacedName(before: string) {
+    const start = before.lastIndexOf('@')
+    if (start < 0 || (start > 0 && !/\s/.test(before[start - 1]))) return null
+    const query = before.slice(start + 1)
+    if (query.length > 40 || !/^\S.*\s\S+$/.test(query) || query.includes('\n')) return null
+    // Depois de uma menção já escolhida ("@Ana paga"), não sugere a "Ana Paula".
+    if ([...tokens.keys()].some((name) => before.startsWith(`${name} `, start))) return null
+    return { sigil: '@', query: query.toLowerCase(), start }
+  }
 
   const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
@@ -466,22 +535,14 @@
   function complete(s: Suggestion) {
     const t = trigger
     if (!t || !input) return
-    const value = `${s.insert} `
-    text = text.slice(0, t.start) + value + text.slice(caret)
     if (s.raw) tokens.set(s.insert, s.raw)
-    const position = t.start + value.length
-    caret = position
-    void tick().then(() => {
-      input?.focus()
-      input?.setSelectionRange(position, position)
-      resize()
-    })
+    replace(t.start, caret, `${s.insert} `)
   }
 
   // ---------- Teclado ----------
 
   function onKeydown(event: KeyboardEvent) {
-    if (suggestions.length) {
+    if (suggestions.length && !event.isComposing) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
@@ -500,6 +561,9 @@
       }
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !mobile) {
+      // Bloco de código aberto (```): o Enter pula linha, como no Discord. Fechou, volta a enviar.
+      const parts = text.split('```')
+      if (parts.length % 2 === 0 && /(^|\n)$/.test(parts[parts.length - 2])) return
       event.preventDefault()
       send()
       return
@@ -515,15 +579,30 @@
     }
   }
 
-  function onInput() {
+  function onInput(event: Event) {
     resize()
     caret = input?.selectionStart ?? text.length
+    sendAfterUpload = false
     if (text) target.typingStart()
+    // Fechou o `:nome:` de um emoji: vira o emoji (o Ctrl+Z devolve o que foi escrito).
+    if (event instanceof InputEvent && event.inputType === 'insertText' && event.data === ':') {
+      const typed = /(^|\s):([\p{L}\p{N}_+-]{2,40}):$/u.exec(text.slice(0, caret))
+      const emoji = typed && emojiNamed(typed[2])
+      const end = caret
+      if (emoji) void tick().then(() => replace(end - typed[2].length - 2, end, emoji))
+    }
   }
 
   function onPaste(event: ClipboardEvent) {
-    const files = [...(event.clipboardData?.files ?? [])]
-    if (files.length === 0 || !target.canAttach) return
+    const data = event.clipboardData
+    const files = [...(data?.files ?? [])]
+    const plain = data?.getData('text/plain').trim() ?? ''
+    // Word e Excel mandam o texto copiado junto com uma foto dele: o que a pessoa quer é o texto. (Imagem
+    // copiada de um site pode vir com o endereço dela: aí é a imagem.)
+    const address = /^[a-z][a-z0-9+.-]*:\S+$/i.test(plain)
+    const picture = !!plain && !address && !!data?.types.includes('text/html') && files.every((f) => f.name === 'image.png')
+    if (files.length === 0 || picture) return pasteLink(event, plain)
+    if (!target.canAttach) return
     event.preventDefault()
     // Print colado vem sem nome útil.
     addFiles(
@@ -531,6 +610,17 @@
         f.name === 'image.png' ? new File([f], `print-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`, { type: f.type }) : f,
       ),
     )
+  }
+
+  /** Colou um endereço por cima de um texto selecionado: o texto vira o nome do link, como no Discord. */
+  function pasteLink(event: ClipboardEvent, plain: string) {
+    if (!input || input.selectionStart === input.selectionEnd || !/^https?:\/\/\S+$/i.test(plain)) return
+    const value = `[${text.slice(input.selectionStart, input.selectionEnd)}](${plain})`
+    const [link, ...rest] = parseInline(value)
+    // Seleção com quebra de linha, colchete ou outro endereço: cola por cima, como sempre.
+    if (link.t !== 'link' || rest.length) return
+    event.preventDefault()
+    replace(input.selectionStart, input.selectionEnd, value)
   }
 
   function resize() {

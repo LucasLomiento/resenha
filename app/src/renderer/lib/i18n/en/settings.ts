@@ -326,6 +326,7 @@ export default {
 
   voice: {
     systemDefault: 'System default',
+    unplugged: 'Unplugged, using the default',
     noMic: (message: string) => `Can't access the microphone: ${message}`,
     noCamera: (message: string) => `Couldn't open the camera: ${message}`,
     audio: {

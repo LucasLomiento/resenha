@@ -70,21 +70,22 @@ function sameDay(a: Date, b: Date) {
   return a.toDateString() === b.toDateString()
 }
 
+/** Pelo calendário: um dia de mudança de horário não tem 24 horas. */
+const dayBefore = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1)
+
 /** Horário ao lado do nome: "14:32" hoje, "Ontem 14:32", "03/10/26 14:32". */
-export function formatStamp(ms: number): string {
+export function formatStamp(ms: number, today = new Date()): string {
   const date = new Date(ms)
-  const today = new Date()
   if (sameDay(date, today)) return formatTime(date)
-  if (sameDay(date, new Date(today.getTime() - 86_400_000))) return m.lib.format.yesterdayAt(formatTime(date))
+  if (sameDay(date, dayBefore(today))) return m.lib.format.yesterdayAt(formatTime(date))
   return `${fmt.date(date, SHORT_DATE)} ${formatTime(date)}`
 }
 
 /** Divisória de dia no chat: "Hoje", "Ontem", "sexta, 3 de outubro" ou com ano, se for de outro ano. */
-export function formatDay(ms: number): string {
+export function formatDay(ms: number, today = new Date()): string {
   const date = new Date(ms)
-  const today = new Date()
   if (sameDay(date, today)) return m.lib.format.today
-  if (sameDay(date, new Date(today.getTime() - 86_400_000))) return m.lib.format.yesterday
+  if (sameDay(date, dayBefore(today))) return m.lib.format.yesterday
   const text = fmt.date(date, date.getFullYear() === today.getFullYear() ? DAY : DAY_YEAR)
   // "sexta-feira" vira "sexta" (só existe em português).
   return text.replace('-feira', '')

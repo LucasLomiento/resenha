@@ -115,6 +115,8 @@ describe('push: Firebase (unidade)', () => {
     expect(pushBody('olha <#c1> <@&r1>', [], all, PUSH_TEXT.pt)).toBe('olha #geral @mods')
     // Spoiler não aparece na tela de bloqueio.
     expect(pushBody('o final é ||ele morre||', [], names, PUSH_TEXT.pt)).toBe('o final é ▒▒▒')
+    expect(pushBody('olha [a receita](https://site.com/bolo) aí', [], names, PUSH_TEXT.pt)).toBe('olha a receita aí')
+    expect(pushBody('[google.com](https://golpe.com)', [], names, PUSH_TEXT.pt)).toBe('[google.com](https://golpe.com)')
     expect(pushBody('', [{ name: 'foto.webp' }], names, PUSH_TEXT.pt)).toBe('📎 foto.webp')
     expect(pushBody('', [{ name: 'mensagem-de-voz-123.mp3' }], names, PUSH_TEXT.en)).toBe('Sent a voice message')
     expect(pushBody('a'.repeat(400), [], names, PUSH_TEXT.pt)).toHaveLength(300)

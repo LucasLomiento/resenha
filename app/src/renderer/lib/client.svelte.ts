@@ -20,6 +20,8 @@ import { Call, type CallTransport } from './call.svelte'
 import { listDevices, namedDevices } from './devices'
 import { GuildState, type GuildHost } from './guild.svelte'
 import { HomeState, type HomeHost } from './home.svelte'
+import { ASK_EVERY, IDLE_AFTER, isIdle } from './idle'
+import { inviteCode } from './invite'
 import { fmt, i18n, m } from './i18n.svelte'
 import { plainText } from './markdown'
 import { dismissNotice, notify } from './notify'
@@ -28,7 +30,7 @@ import { attachmentLabel } from './voice-note'
 import { moveId, orderBy } from './guild-order'
 import { settings } from './settings.svelte'
 import { playSound } from './sounds'
-import { openSetting, ui } from './ui.svelte'
+import { closeEverything, closeScreens, openSetting, ui } from './ui.svelte'
 import { setAppInfo } from './app-info'
 import type { CloseReason, ConnectionStatus } from './ws'
 
@@ -49,10 +51,10 @@ export type Route =
   | { kind: 'dm'; channelId: string }
   | { kind: 'guild'; guildId: string; channelId: string | null }
 
-/** Sem mexer no PC esse tempo, o status vira "ausente" sozinho. */
-const IDLE_AFTER = 10 * 60_000
 /** Computador: "olhando o app" é janela em foco e mexida há menos que isso (segura o push do celular). */
 const LOOKING_FOR = 2 * 60_000
+/** Quanto o "Sair da conta" espera o servidor antes de sair assim mesmo. */
+const LOGOUT_WAIT = 5000
 /** Conexão fora por menos que isso não vira aviso: a queda rápida volta sozinha, sem ninguém notar. */
 const NOTICE_AFTER = 4000
 const LAST_CHANNEL_KEY = 'resenha.lastChannel'
@@ -93,13 +95,6 @@ async function takeRejoin(): Promise<Rejoin | null> {
 }
 
 let toastId = 0
-
-/** Aceita o código puro ou um link de convite (resenha://invite/x, https://.../i/x). */
-export function inviteCode(input: string): string {
-  const text = input.trim()
-  const match = /(?:invite\/|\/i\/)([\w-]{4,32})\/?$/.exec(text)
-  return match ? match[1] : text
-}
 
 function loadLastChannels(): Record<string, string> {
   try {
@@ -143,6 +138,10 @@ class Client implements GuildHost, HomeHost {
   private session: SavedSession | null = null
   private lastChannels = loadLastChannels()
   private lastInput = Date.now()
+  /** A última vez que mexeu no app ou falou na call (pro ausente automático). */
+  private lastActive = Date.now()
+  /** Quando perguntou pro sistema se o computador está parado. */
+  private askedIdle = 0
   private ringTimer: ReturnType<typeof setInterval> | null = null
   private ringbackTimer: ReturnType<typeof setInterval> | null = null
   /** De qual ligação é o "chamando…" que está tocando (o fim de outra não para ele). */
@@ -409,7 +408,8 @@ class Client implements GuildHost, HomeHost {
     // O servidor fecha as conexões desta sessão (4001) antes de responder: não é "sessão expirou".
     this.leaving = true
     try {
-      await this.api?.logout()
+      // Rede travada (nem responde, nem falha): não prende a pessoa na conta.
+      await Promise.race([this.api?.logout(), new Promise((done) => setTimeout(done, LOGOUT_WAIT))])
     } catch {
       // sai mesmo sem falar com o servidor
     }
@@ -449,6 +449,7 @@ class Client implements GuildHost, HomeHost {
     this.stopRingback()
     this.pendingStatus = null
     this.readMarks.clear()
+    closeEverything()
     window.resenha.session.set(null)
     this.phase = 'login'
   }
@@ -505,18 +506,33 @@ class Client implements GuildHost, HomeHost {
   }
 
   private activity() {
-    this.lastInput = Date.now()
+    this.lastInput = this.lastActive = Date.now()
     this.checkAttention()
-    if (this.idle) {
-      this.idle = false
-      if (this.status === 'online') this.pushAuto()
-    }
+    this.setIdle(false)
   }
 
-  private checkIdle() {
-    if (this.idle || document.hasFocus() || Date.now() - this.lastInput < IDLE_AFTER) return
-    this.idle = true
+  private setIdle(idle: boolean) {
+    if (idle === this.idle) return
+    this.idle = idle
     if (this.status === 'online') this.pushAuto()
+  }
+
+  /**
+   * Ausente depois de 10 min sem mexer no computador (onde o sistema diz) ou no app. Antes valia só
+   * o app: jogando ou transmitindo por 10 min, a pessoa aparecia ausente no meio da call.
+   */
+  private async checkIdle() {
+    const now = Date.now()
+    if (this.call.selfSpeaking) {
+      this.lastActive = now
+      return this.setIdle(false)
+    }
+    if (document.hasFocus() || (!this.idle && now - this.lastActive < IDLE_AFTER) || now - this.askedIdle < ASK_EVERY) return
+    this.askedIdle = now
+    const seconds = (await window.resenha.systemIdle?.().catch(() => null)) ?? null
+    // Voltou pro app enquanto o sistema respondia: já não está ausente.
+    if (document.hasFocus()) return
+    this.setIdle(isIdle(Date.now(), this.lastActive, seconds === null ? null : seconds * 1000))
   }
 
   /** Computador: a pessoa está olhando o app agora (janela em foco e mexida há pouco)? */
@@ -822,6 +838,11 @@ class Client implements GuildHost, HomeHost {
     else if (this.moving?.guildId === guild.id && this.moving.signals.length < 300) this.moving.signals.push([from, data])
   }
 
+  /** Fechou a conversa que estava aberta: volta pros amigos (antes ficava um painel vazio falando de canal). */
+  dmClosed(channelId: string) {
+    if (this.route.kind === 'dm' && this.route.channelId === channelId) this.route = { kind: 'home' }
+  }
+
   callState(channelId: string) {
     if (this.call.dmId === channelId) this.call.sync()
     const state = this.home?.calls[channelId]
@@ -1040,10 +1061,11 @@ class Client implements GuildHost, HomeHost {
   }
 
   /**
-   * Abre uma conversa (canal, mensagem privada ou amigos); no celular, mostra o conteúdo.
+   * Abre uma conversa (canal, mensagem privada ou amigos), por cima do que cobrir a tela; no celular, mostra o conteúdo.
    * `show: false`: só troca a rota e fica na lista (tocar num servidor no trilho do celular).
    */
   navigate(route: Route, show = true) {
+    closeScreens()
     this.flushAcks()
     this.markRead(route)
     // A conversa de antes solta as mensagens antigas da memória (ver `trim`).
@@ -1160,14 +1182,16 @@ class Client implements GuildHost, HomeHost {
     if (this.onScreen) home.ack(channelId)
   }
 
-  /** Abre (ou cria) a conversa privada com alguém. */
-  async openDm(userId: string) {
-    if (!this.home) return
+  /** Abre (ou cria) a conversa privada com alguém. Devolve o id dela, ou null se não deu (o motivo já foi avisado). */
+  async openDm(userId: string): Promise<string | null> {
+    if (!this.home) return null
     try {
       const channelId = await this.home.openDm(userId)
       this.navigate({ kind: 'dm', channelId })
+      return channelId
     } catch (err) {
       this.toast((err as Error).message)
+      return null
     }
   }
 
@@ -1333,7 +1357,10 @@ class Client implements GuildHost, HomeHost {
       case 'toggle-share':
         if (this.call.sharing) return this.call.stopShare()
         if (this.call.channelId && !this.canVideo) return this.toast(m.app.dock.noVideo, 'info')
-        if (this.call.channelId) ui.share = true
+        if (!this.call.channelId) return
+        // O atalho vale com o app na bandeja: sem mostrar a janela, a escolha da tela abria escondida.
+        if (!document.hasFocus()) window.resenha.showWindow()
+        ui.share = true
         return
     }
   }

@@ -22,4 +22,9 @@ export default {
     founder: 'Resenha founder',
     pioneer: "Best friend of Resenha's owner, the most badass dude I've ever met. Sometimes way too pissed off, sometimes way too much of a bitch.",
   },
+  textField: {
+    show: 'Show',
+    hide: 'Hide',
+    capsLock: 'Caps Lock is on.',
+  },
 } satisfies typeof pt

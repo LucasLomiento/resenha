@@ -38,3 +38,16 @@ export async function listDevices(): Promise<Devices> {
 
 /** Os aparelhos de verdade da lista (o "default" do Chromium vira o "Padrão do sistema" à parte). */
 export const namedDevices = (list: MediaDeviceInfo[]) => list.filter((d) => d.deviceId && d.deviceId !== 'default')
+
+/** O aparelho escolhido não está mais ligado (o fone que saiu da tomada): o som vai pelo padrão do sistema. */
+export const isMissing = (list: MediaDeviceInfo[], chosen: string) => chosen !== 'default' && !list.some((d) => d.deviceId === chosen)
+
+/**
+ * O microfone escolhido voltou (o fone religado), ou o padrão do sistema passou a ser outro? Só diz
+ * que sim quando ele aparece ou troca: sumir já é avisado pela própria faixa.
+ */
+export function micReturned(before: MediaDeviceInfo[], now: MediaDeviceInfo[], chosen: string): boolean {
+  const label = (list: MediaDeviceInfo[]) => list.find((d) => d.kind === 'audioinput' && d.deviceId === chosen)?.label ?? null
+  const current = label(now)
+  return current !== null && current !== label(before)
+}

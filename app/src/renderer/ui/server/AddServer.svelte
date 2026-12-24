@@ -2,8 +2,9 @@
   import { onDestroy, tick, untrack } from 'svelte'
   import type { InvitePreview } from '../../../../../shared/protocol'
   import { HttpError } from '../../lib/api'
-  import { client, inviteCode } from '../../lib/client.svelte'
+  import { client } from '../../lib/client.svelte'
   import { m } from '../../lib/i18n.svelte'
+  import { inviteCode, isInviteCode } from '../../lib/invite'
   import { ui } from '../../lib/ui.svelte'
   import { Avatar, Button, Icon, IconButton, Modal, Spinner, TextField } from '../kit'
   import { settled } from './settle.svelte'
@@ -26,7 +27,10 @@
   async function go(next: Step) {
     step = next
     await tick()
-    ;(body?.querySelector<HTMLElement>('input') ?? body?.querySelector<HTMLElement>('button'))?.focus()
+    const field = body?.querySelector('input')
+    ;(field ?? body?.querySelector<HTMLElement>('button'))?.focus()
+    // O nome sugerido vem marcado: digitar troca (senão o nome novo grudava no fim dele).
+    field?.select()
   }
 
   // ---------- Criar ----------
@@ -92,6 +96,11 @@
   let checking = $state(false)
   let joinError = $state<string | null>(null)
   let joining = $state(false)
+  /** Apertou Enter (ou o botão) antes de a prévia chegar: entra assim que ela chegar. */
+  let waiting = $state(false)
+  /** Conta as buscas pedidas de novo (depois de uma falha de rede). */
+  let attempt = $state(0)
+  let lastCode = ''
 
   const member = $derived(preview ? !!client.guilds[preview.guild.id] : false)
 
@@ -108,10 +117,15 @@
   // Prévia ao vivo do convite colado (código ou link).
   $effect(() => {
     const value = inviteCode(code)
+    void attempt
     preview = null
     joinError = null
-    if (!/^[\w-]{4,32}$/.test(value) || !client.api) {
+    if (value !== lastCode) waiting = false
+    lastCode = value
+    if (!isInviteCode(value) || !client.api) {
       checking = false
+      // Texto que não é código nem link nosso (o link de outro app, por exemplo). Um código pela metade não é erro ainda.
+      if (/[^\w-]/.test(value)) joinError = untrack(() => m.server.add.invalidInvite)
       return
     }
     checking = true
@@ -120,11 +134,13 @@
     const timer = setTimeout(async () => {
       try {
         const found = await api.invitePreview(value)
-        if (!cancelled) preview = found
+        if (cancelled) return
+        preview = found
+        if (waiting) void enter(found)
       } catch (err) {
         if (!cancelled) joinError = err instanceof HttpError && err.status === 404 ? m.server.add.invalidInvite : (err as Error).message
       } finally {
-        if (!cancelled) checking = false
+        if (!cancelled) checking = waiting = false
       }
     }, 300)
     return () => {
@@ -133,11 +149,20 @@
     }
   })
 
-  async function join(event: SubmitEvent) {
+  function join(event: SubmitEvent) {
     event.preventDefault()
-    if (!preview || joining) return
-    const id = preview.guild.id
-    if (member) {
+    if (joining || waiting) return
+    if (preview) return void enter(preview)
+    if (!isInviteCode(inviteCode(code))) joinError = t.invalidInvite
+    else {
+      waiting = true
+      if (!checking) attempt++
+    }
+  }
+
+  async function enter(found: InvitePreview) {
+    const id = found.guild.id
+    if (client.guilds[id]) {
       close()
       client.openGuild(id)
       return
@@ -264,7 +289,7 @@
     {#if step === 'create'}
       <Button variant="primary" type="submit" form="{uid}-create" disabled={cleanTitle.length < 2} loading={creating}>{m.common.create}</Button>
     {:else if step === 'join'}
-      <Button variant="primary" type="submit" form="{uid}-join" disabled={!preview} loading={joining}>
+      <Button variant="primary" type="submit" form="{uid}-join" disabled={!code.trim()} loading={joining || waiting}>
         {member ? t.open : t.join}
       </Button>
     {/if}

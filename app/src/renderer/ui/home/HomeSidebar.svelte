@@ -48,7 +48,7 @@
 
   <div class="section">
     <span>{t.dms}</span>
-    <IconButton icon="plus" label={t.newDm} size="sm" onclick={() => (ui.switcher = true)} />
+    <IconButton icon="plus" label={t.newDm} size="sm" onclick={() => (ui.switcher = '@')} />
   </div>
 
   {#each dms as dm (dm.id)}

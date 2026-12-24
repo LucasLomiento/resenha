@@ -1,7 +1,7 @@
 <script lang="ts">
   import { m } from '../lib/i18n.svelte'
   import { ui } from '../lib/ui.svelte'
-  import { IconButton, layer, portal } from './kit'
+  import { holdFocus, IconButton, layer, portal } from './kit'
 
   const item = $derived(ui.lightbox!)
 
@@ -18,6 +18,7 @@
   tabindex="-1"
   use:portal
   use:layer={close}
+  use:holdFocus
   onmousedown={(e) => e.target === e.currentTarget && close()}
 >
   <img src={item.url} alt={item.name} draggable="false" />
@@ -37,6 +38,7 @@
     place-items: center;
     background: rgb(4 4 6 / 0.92);
     backdrop-filter: blur(6px);
+    outline: none;
     animation: rs-fade-in var(--t) var(--ease);
   }
 

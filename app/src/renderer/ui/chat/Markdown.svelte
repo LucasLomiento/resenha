@@ -14,7 +14,7 @@
 <script lang="ts">
   import { m } from '../../lib/i18n.svelte'
   import { isJumbo, parseMarkdown, type Block, type Inline } from '../../lib/markdown'
-  import { Icon } from '../kit'
+  import { Icon, tooltip } from '../kit'
   import CodeBlock from './CodeBlock.svelte'
   import Spoiler from './Spoiler.svelte'
 
@@ -29,6 +29,13 @@
   function safeHref(url: string): string | null {
     return /^https?:\/\//i.test(url) ? url : null
   }
+
+  /** O texto não é o endereço (`[nome](https://...)`): passar o mouse mostra pra onde vai. */
+  function destination(node: { url: string; text?: string }): string | null {
+    if (!node.text || node.url === `https://${node.text}` || /^https?:\/\//i.test(node.text)) return null
+    // O endereço como o navegador lê (letra de outro alfabeto aparece como `xn--`).
+    return new URL(node.url).href
+  }
 </script>
 
 {#snippet inline(nodes: Inline[])}
@@ -38,9 +45,12 @@
         >{@render inline(node.children)}</em
       >{:else if node.t === 'underline'}<u>{@render inline(node.children)}</u>{:else if node.t === 'strike'}<s
         >{@render inline(node.children)}</s
-      >{:else if node.t === 'spoiler'}<Spoiler>{@render inline(node.children)}</Spoiler>{:else if node.t === 'link'}{@const href = safeHref(node.url)}{#if href}<a {href} target="_blank" rel="noreferrer noopener"
-          >{node.url}</a
-        >{:else}{node.url}{/if}{:else if node.t === 'user'}<button
+      >{:else if node.t === 'spoiler'}<Spoiler>{@render inline(node.children)}</Spoiler>{:else if node.t === 'link'}{@const href = safeHref(node.url)}{#if href}<a
+            {href}
+            target="_blank"
+            rel="noreferrer noopener"
+            use:tooltip={destination(node)}>{node.text ?? node.url}</a
+          >{:else}{node.text ?? node.url}{/if}{:else if node.t === 'user'}<button
         class="mention"
         onclick={(e) => names.openUser?.(node.id, e.currentTarget)}>@{names.user(node.id)}</button
       >{:else if node.t === 'role'}{@const role = names.role(node.id)}<span
@@ -69,7 +79,7 @@
     <svelte:element this={`h${node.level}`} class="heading">{@render inline(node.children)}</svelte:element>
   {:else if node.t === 'list'}
     <svelte:element this={node.ordered ? 'ol' : 'ul'} start={node.ordered ? node.start : undefined}>
-      {#each node.items as item, i (i)}<li>{@render inline(item)}</li>{/each}
+      {#each node.items as item, i (i)}<li>{@render inline(item.children)}{#each item.lists as list, j (j)}{@render block(list)}{/each}</li>{/each}
     </svelte:element>
   {/if}
 {/snippet}
@@ -101,8 +111,11 @@
     font-weight: 650;
   }
 
+  /* Isolado: um caractere que inverte a direção da escrita antes do link não troca as letras dele. */
   a {
     color: var(--accent-fg);
+    direction: ltr;
+    unicode-bidi: isolate;
   }
 
   a:hover {
@@ -150,6 +163,11 @@
     margin: 2px 0;
     padding-left: 22px;
     white-space: normal;
+  }
+
+  li > :global(ul),
+  li > :global(ol) {
+    margin: 0;
   }
 
   .mention {

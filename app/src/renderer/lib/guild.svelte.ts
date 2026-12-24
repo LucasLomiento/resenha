@@ -759,8 +759,8 @@ export class GuildState {
     }, 15_000)
   }
 
-  editMessage(id: string, content: string) {
-    this.send({ t: 'chat.edit', id, content })
+  editMessage(id: string, content: string): boolean {
+    return this.send({ t: 'chat.edit', id, content })
   }
 
   deleteMessage(id: string) {

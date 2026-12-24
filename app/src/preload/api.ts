@@ -297,6 +297,8 @@ export interface ResenhaApi {
   onAction(callback: (action: ShortcutAction) => void): void
   /** A tecla do apertar pra falar desceu (true) ou subiu (false), com a janela em foco ou não. */
   onPushToTalk?(callback: (down: boolean) => void): void
+  /** Há quantos segundos ninguém mexe no computador (null: o sistema não diz, como no Wayland). Só no computador. */
+  systemIdle?(): Promise<number | null>
   /** O PC acordou (só no computador): a página confere as conexões. */
   onResume?(callback: () => void): void
   update: {

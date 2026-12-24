@@ -1,9 +1,11 @@
 import { P, has, type Channel, type DmChannel, type Message, type NewPoll, type User } from '../../../../../shared/protocol'
 import { client } from '../../lib/client.svelte'
+import { fold } from '../../lib/emoji'
 import { m } from '../../lib/i18n.svelte'
 import type { GuildState } from '../../lib/guild.svelte'
 import type { HomeState } from '../../lib/home.svelte'
 import type { MentionNames } from './Markdown.svelte'
+import type { Resolve } from './mentions'
 
 const hex = (color: number | null) => (color === null ? null : `#${color.toString(16).padStart(6, '0')}`)
 
@@ -42,6 +44,8 @@ export interface ChatTarget {
   /** Onde enviar anexos. */
   uploadPath: string
   names: MentionNames
+  /** Nome digitado inteiro (`@lucas`, `#geral`) → o token da menção. */
+  resolve: Resolve
   displayName(userId: string): string
   color(userId: string): string | null
   avatar(userId: string): string | null
@@ -52,7 +56,8 @@ export interface ChatTarget {
   mentionsMe(message: Message): boolean
   typing(now: number): string[]
   send(content: string, attachmentIds: string[], replyTo: string | null): Promise<void>
-  edit(id: string, content: string): void
+  /** `false`: sem conexão, não foi. */
+  edit(id: string, content: string): boolean
   remove(id: string): void
   react(id: string, emoji: string, on: boolean): void
   /** Enquete: a pergunta vira o texto da mensagem. */
@@ -67,6 +72,14 @@ export interface ChatTarget {
   jumpToPresent(): void
   typingStart(): void
   ack(): void
+}
+
+/** A pessoa com esse nome de usuário, ou a única com esse nome na tela. */
+function personNamed(ids: string[], name: string, target: Pick<ChatTarget, 'displayName'>, guildId?: string): string | null {
+  const q = fold(name)
+  const byUsername = ids.filter((id) => client.user(id, guildId)?.username === q)
+  const found = byUsername.length ? byUsername : ids.filter((id) => fold(target.displayName(id)) === q)
+  return found.length === 1 ? `<@${found[0]}>` : null
 }
 
 export function channelTarget(guild: GuildState, channel: Channel): ChatTarget {
@@ -141,6 +154,17 @@ export function channelTarget(guild: GuildState, channel: Channel): ChatTarget {
       },
       openChannel: (channelId) => client.openChannel(guild.id, channelId),
     },
+    resolve(sigil, name) {
+      const only = <T,>(list: T[]) => (list.length === 1 ? list[0] : null)
+      if (sigil === '#') {
+        const found = only(guild.orderedChannels.filter((c) => c.kind !== 'category' && fold(c.name) === fold(name)))
+        return found && `<#${found.id}>`
+      }
+      const person = personNamed(Object.keys(guild.members), name, this, guild.id)
+      if (person) return person
+      const role = only(guild.roles.filter((r) => r.id !== guild.id && (r.mentionable || this.canMentionEveryone) && fold(r.name) === fold(name)))
+      return role && `<@&${role.id}>`
+    },
     displayName: (userId) => guild.displayName(userId),
     color: (userId) => hex(guild.colorOf(userId)),
     avatar: (userId) => client.avatarOf(userId, guild.id),
@@ -214,6 +238,9 @@ export function dmTarget(home: HomeState, dm: DmChannel): ChatTarget {
       user: (userId) => client.displayName(userId),
       role: () => null,
       channel: () => null,
+    },
+    resolve(sigil, name) {
+      return sigil === '@' ? personNamed([client.me?.id, peer().id].filter((x) => x !== undefined), name, this) : null
     },
     displayName: (userId) => client.displayName(userId),
     color: () => null,

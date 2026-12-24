@@ -33,12 +33,23 @@
     return () => clearTimeout(timer)
   })
 
+  /** Enter no campo de nome salva (nestas páginas não tem formulário em volta, e ele não fazia nada). */
+  function onkeydown(event: KeyboardEvent) {
+    const field = event.target
+    if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented || saving || disabled) return
+    if (!(field instanceof HTMLInputElement) || field.type !== 'text' || field.form || !field.closest('.settings-content')) return
+    event.preventDefault()
+    onsave()
+  }
+
   function shake() {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const steps = [0, -6, 5, -3, 0].map((x) => ({ transform: `translateX(${x}px)` }))
     bar?.animate(steps, { duration: 320, easing: 'ease-out' })
   }
 </script>
+
+<svelte:window {onkeydown} />
 
 <!-- Alteração pendente: fica presa embaixo da página até salvar ou desfazer. -->
 <div class="savebar" class:alert bind:this={bar} role="status">

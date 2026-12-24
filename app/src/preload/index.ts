@@ -94,6 +94,7 @@ const api: ResenhaApi = {
   onPushToTalk: (callback) => {
     ipcRenderer.on('ptt', (_event, down: unknown) => callback(down === true))
   },
+  systemIdle: () => ipcRenderer.invoke('idle:seconds'),
   onResume: (callback) => {
     ipcRenderer.on('resume', () => callback())
   },

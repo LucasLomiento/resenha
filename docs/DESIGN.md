@@ -19,7 +19,7 @@ Guia da interface: o que o app parece, por quê, e como fazer tela nova sem dest
 - **Fundo da janela:** uma luz azul bem fraca no alto à esquerda (5%), que some atrás do painel.
 - **Tipografia de marca:** **Bricolage Grotesque** (com tamanho óptico) nos títulos: nome do servidor, cabeçalho do painel, boas-vindas do canal, título de página, de modal e de seção, e o login. O resto da interface continua em Geist.
 - **Forma:** botões e chips em pílula; 10–12 px em itens e campos, 16 px em cartões, 18 px no painel e no dock, 22 px em modais. Servidores em azulejos de raio fixo (14 px), sem a mudança de forma no hover.
-- **Tela de entrada:** dividida. À esquerda, o mascote ao lado de "Resenha" grande, a frase "A call da sua turma." e a vitrine (`ui/login/Showcase.svelte`): quatro cartões soltos que contam o app em loop: a call com o anel verde passando de quem fala pra quem fala, o chat com as mensagens chegando depois do "digitando", uma transmissão AO VIVO com um rabisco se desenhando e o Spotify tocando. Os cartões flutuam e acompanham o mouse de leve (paralaxe); tudo para com `prefers-reduced-motion`. À direita, o formulário num cartão de vidro, com as abas **Entrar | Criar conta** no topo: o modo só muda pela pessoa (servidor vazio ou link de convite abrem em "Criar conta", uma vez). Em janela estreita (até 960 px) fica só o formulário, com o mascote e o nome no meio, em cima dele.
+- **Tela de entrada:** dividida. À esquerda, o mascote ao lado de "Resenha" grande, a frase "A call da sua turma." e a vitrine (`ui/login/Showcase.svelte`): quatro cartões soltos que contam o app em loop: a call com o anel verde passando de quem fala pra quem fala, o chat com as mensagens chegando depois do "digitando", uma transmissão AO VIVO com um rabisco se desenhando e o Spotify tocando. Os cartões flutuam e acompanham o mouse de leve (paralaxe); tudo para com `prefers-reduced-motion`. À direita, o formulário num cartão de vidro, com as abas **Entrar | Criar conta** no topo: o modo só muda pela pessoa (servidor vazio ou link de convite abrem em "Criar conta", uma vez). Em janela estreita (até 960 px) fica só o formulário, com o mascote e o nome no meio, em cima dele. A versão instalada fica no pé da janela (`ui/login/Version.svelte`); com versão nova, ela vem pra baixo do cartão com o que está acontecendo e o botão de atualizar (é o único aviso antes do login: quem reinstala de um instalador antigo pode não conseguir entrar).
 - **Mascote** (`kit/Mascot.svelte`): o balão rindo de headset do ícone, desenhado em SVG, solto (sem o quadrado do ícone) e sempre com a cara do ícone (o XD; o dono não quis outras expressões). Flutua devagar e ri (pula, a boca mexe, saem ondinhas do microfone) quando pedem (`laughing`) ou com o mouse em cima de quem o contém. No login ri de 8 em 8 s e enquanto entra; no trilho é o botão do início, parado, e ri no hover. Em janela estreita, o login mostra o mascote e o nome no meio, em cima do cartão.
 
 ## Tokens
@@ -111,7 +111,7 @@ Tudo exportado por `ui/kit/index.ts`. Nenhum componente do kit importa o store: 
 | `IconButton` | Ações só com ícone. | `label` é obrigatório (vira nome acessível e dica). `size` 28/32/36/40, `variant` ghost/subtle/glass (sobre vídeo), `tone` + `active` pros estados ligados (mutado = danger, câmera = accent). |
 | `Icon` | O único jeito de pôr ícone. | Nomes do Resenha (`mic`, `screen`, `phone-off`…), mapeados pro Lucide. Traço fixo de 1,75 px em qualquer tamanho. |
 | `tooltip` (ação) | Dica no lugar do `title` nativo. | `use:tooltip={'Texto'}` ou `{ text, placement, shortcut }`. Aparece em 420 ms; as seguintes, na hora. |
-| `TextField` | Campo de texto. | Rótulo em cima, `hint` de uma linha, `error` com ícone, `icon` na esquerda, `mono` pra códigos. |
+| `TextField` | Campo de texto. | Rótulo em cima, `hint` de uma linha, `error` com ícone, `icon` na esquerda, `mono` pra códigos. Senha ganha sozinha o olho (mostrar) e o aviso do Caps Lock. |
 | `Select` | Lista curta de opções do sistema (dispositivos). | Nativo, estilizado; seta própria. |
 | `Switch` | Liga/desliga que vale na hora. | É um checkbox com `role="switch"`: rótulo clicável e teclado funcionam. |
 | `Segmented` | 2–4 opções exclusivas, curtas. | Marcador desliza. Com `hint`, vira duas linhas (ex.: Fluidez / Jogos e vídeos). |
@@ -131,7 +131,7 @@ Tudo exportado por `ui/kit/index.ts`. Nenhum componente do kit importa o store: 
 | `SettingsLayout` | Configurações em tela cheia. | Navegação com títulos, separadores e item de perigo (Sair). |
 | `Modal` | Diálogo. | sm/md/lg/xl (400–760), título, descrição opcional, rodapé à direita. Esc e clique fora fecham. Foco entra e volta. |
 | `Popover` | Painel flutuante ancorado. | Encosta no alvo, vira se não couber, fecha com clique fora e Esc. `inline` pra protótipo. |
-| `Menu` | Menu de contexto e de opções. | Itens com ícone, `hint` (atalho/valor), `checked`, `danger`, separador e título de grupo. Setas e Enter. |
+| `Menu` | Menu de contexto e de opções. | Itens com ícone, `hint` (atalho/valor), `checked`, `danger`, separador e título de grupo. Setas, Home, End e Enter (aberto pelo mouse, nada aparece marcado até a primeira seta). Mais alto que a janela, rola. |
 | `EmptyState` | Lista vazia. | Ícone em azulejo com borda da marca, título, uma frase, ação opcional. |
 | `Spinner` | Carregando. | Só onde a espera passa de ~300 ms. |
 
@@ -227,7 +227,7 @@ Tudo passa por um reverb curto e um compressor. O volume de cada som foi medido 
 
 - **Campo no topo da navegação** das configurações (Ctrl+F foca). Com texto, a navegação vira a lista de resultados: ícone da página, nome da opção e "Página · Seção" embaixo. Setas escolhem, Enter abre, Esc limpa (com o campo vazio, fecha as configurações).
 - **Abrir um resultado** vai pra página, rola até a opção e faz ela piscar de leve (fundo e contorno na cor de destaque, 2 s). Se ela estiver num grupo fechado ("Avançado"), o grupo abre.
-- **Também no Ctrl+K**, no grupo "Configurações", depois de canais, pessoas e servidores.
+- **Também no Ctrl+K**, no grupo "Configurações", depois de canais, pessoas e servidores ("configurações" abre a tela).
 - **O que acha:** o nome, sem acento e com erro de uma ou duas letras, e as palavras-chave de cada opção (`lib/settings-search.ts`): sinônimos, o nome no Discord, em inglês. Opção nova entra no índice com `setting="<id>"` na linha; o teste `test:ui` confere que toda âncora existe.
 
 ### Aviso de atualização
@@ -346,7 +346,7 @@ Cada uma tem um protótipo estático com dados de exemplo em `ui/proto`. Os nome
 - **Precisa de dado:** permissões efetivas (`ready.permissions`).
 
 ### Status — `#proto/status`
-- Abre no seu avatar do dock: status personalizado (balão + lápis), Online, Ausente (fica assim sozinho depois de 10 min parado), Não perturbe (sem notificações), Invisível (aparece offline), Editar perfil.
+- Abre no seu avatar do dock: status personalizado (balão + lápis), Online, Ausente (fica assim sozinho depois de 10 min sem mexer no computador; no Wayland, que não conta isso pros apps, sem mexer no Resenha nem falar na call), Não perturbe (sem notificações), Invisível (aparece offline), Editar perfil.
 - **Precisa de dado:** `presence` (status + texto).
 
 ### Início: amigos — `#proto/home`, `#proto/home-pending`, `#proto/home-add`
@@ -405,7 +405,8 @@ O "Nitro" do Resenha, pra todo mundo. Tudo opcional; sem nada, o perfil fica com
 - Botão de ícone sempre com nome (`label`), que também é a dica.
 - Status com forma, não só cor. Ping com o número na dica e em texto escondido pra leitor de tela.
 - Contraste: texto principal ~17:1, secundário ~8:1, apagado ~5:1; botão principal 4,6:1 (branco no azul).
-- Modais e menus prendem o foco e devolvem pra onde estava; Esc fecha só a camada de cima.
+- Modais, menus, configurações e imagem ampliada ficam com o foco e devolvem pra onde estava (`kit/focus.ts`); Esc fecha só a camada de cima.
+- Ir pra uma conversa (Ctrl+K, aviso do sistema, ligação atendida) sai das configurações; com algo por salvar, a tela fica e a barra de salvar chacoalha (`closeScreens` em `lib/ui.svelte.ts`).
 - Animações curtas e desligadas com `prefers-reduced-motion`.
 
 ## Checklist de tela nova

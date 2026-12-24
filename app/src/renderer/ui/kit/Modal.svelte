@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte'
   import { m } from '../../lib/i18n.svelte'
+  import { rememberFocus } from './focus'
   import IconButton from './IconButton.svelte'
   import { layer } from './layers'
   import { portal } from './position'
@@ -32,11 +33,12 @@
   let dialog = $state<HTMLDivElement>()
 
   // Foco entra no diálogo e volta pra onde estava quando ele fecha.
+  const restoreFocus = rememberFocus()
   onMount(() => {
-    const previous = document.activeElement as HTMLElement | null
+    const node = dialog
     const first = dialog?.querySelector<HTMLElement>('[autofocus], input:not([type=hidden]), select, textarea')
     ;(first ?? dialog)?.focus({ preventScroll: true })
-    return () => previous?.focus?.({ preventScroll: true })
+    return () => restoreFocus(node)
   })
 
   const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'

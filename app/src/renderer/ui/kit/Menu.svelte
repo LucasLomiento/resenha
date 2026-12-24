@@ -19,7 +19,8 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { flushSync } from 'svelte'
+  import { menuKeys } from './focus'
   import Icon from './Icon.svelte'
   import Popover from './Popover.svelte'
   import type { Placement } from './position'
@@ -42,37 +43,19 @@
     label?: string
   } = $props()
 
-  let list = $state<HTMLDivElement>()
-
-  function buttons() {
-    return [...(list?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
-  }
-
-  onMount(() => {
-    if (!inline) buttons()[0]?.focus({ preventScroll: true })
-  })
-
-  function onkeydown(event: KeyboardEvent) {
-    const all = buttons()
-    const index = all.indexOf(document.activeElement as HTMLButtonElement)
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      const step = event.key === 'ArrowDown' ? 1 : -1
-      all[(index + step + all.length) % all.length]?.focus()
-    } else if (event.key === 'Tab') {
-      onclose?.()
-    }
-  }
+  const keys = (node: HTMLElement) => (inline ? undefined : menuKeys(node, () => onclose?.()))
 
   function select(item: Extract<MenuItem, { label: string; kind?: 'item' }>) {
     if (item.disabled) return
+    // Fecha de vez antes de agir: o foco já voltou, e um modal aberto pelo item sabe pra onde devolver.
     onclose?.()
+    flushSync()
     item.onselect?.()
   }
 </script>
 
 <Popover {anchor} {placement} {onclose} {inline} {width} {label} role="menu" class="menu">
-  <div class="list" bind:this={list} role="none" onkeydown={onkeydown}>
+  <div class="list" role="none" use:keys>
     {#each items as item, i (i)}
       {#if item.kind === 'separator'}
         <div class="separator" role="separator"></div>
@@ -100,6 +83,15 @@
     display: flex;
     flex-direction: column;
     padding: 6px;
+    /* Menu mais alto que a janela (muitos cargos, muitas salas) rola em vez de passar dela. */
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    outline: none;
+  }
+
+  .list > * {
+    flex-shrink: 0;
   }
 
   button {

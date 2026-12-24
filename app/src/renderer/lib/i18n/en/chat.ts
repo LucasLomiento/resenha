@@ -61,6 +61,7 @@ export default {
     slowmode: 'Slow mode',
     emoji: 'Emoji',
     record: 'Record voice message',
+    tooManyFiles: (max: number) => `Up to ${max} files per message.`,
   },
   message: {
     deleteTitle: 'Delete message?',
@@ -83,6 +84,8 @@ export default {
     openImage: (name: string) => `Open ${name}`,
     download: 'Download',
     reactors: (names: string, more: number) => (more > 0 ? `${names} and ${more} more` : names),
+    copyImage: 'Copy image',
+    copyImageFailed: "Couldn't copy the image.",
   },
   poll: {
     create: 'Create poll',

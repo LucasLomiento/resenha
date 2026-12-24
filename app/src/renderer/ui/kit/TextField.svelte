@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import type { HTMLInputAttributes } from 'svelte/elements'
+  import { m } from '../../lib/i18n.svelte'
   import Icon, { type IconName } from './Icon.svelte'
+  import IconButton from './IconButton.svelte'
 
   interface Props extends Omit<HTMLInputAttributes, 'size'> {
     label?: string
@@ -35,6 +37,13 @@
 
   const uid = $props.id()
   const inputId = $derived(id ?? `field-${uid}`)
+
+  // Senha: dá pra ver o que digitou, e o Caps Lock ligado avisa (a senha errada por causa dele não se explica).
+  const secret = $derived(rest.type === 'password')
+  let shown = $state(false)
+  let capsLock = $state(false)
+  const checkCaps = (event: KeyboardEvent) => (capsLock = secret && !!event.getModifierState?.('CapsLock'))
+  const note = $derived(error ?? (capsLock ? m.kit.textField.capsLock : hint))
 </script>
 
 <div class={['field', className, { invalid: !!error }]}>
@@ -47,15 +56,22 @@
       id={inputId}
       class:mono
       aria-invalid={error ? true : undefined}
-      aria-describedby={error || hint ? `${inputId}-note` : undefined}
+      aria-describedby={note ? `${inputId}-note` : undefined}
+      onkeydowncapture={checkCaps}
+      onkeyupcapture={checkCaps}
+      onfocusout={() => (capsLock = false)}
       {...rest}
+      {...secret && shown ? { type: 'text', spellcheck: false } : {}}
     />
+    {#if secret && value}
+      <IconButton icon={shown ? 'eye-off' : 'eye'} label={shown ? m.kit.textField.hide : m.kit.textField.show} size="sm" onclick={() => (shown = !shown)} />
+    {/if}
     {@render trailing?.()}
   </div>
   {#if error}
     <p class="note error" id="{inputId}-note"><Icon name="circle-alert" size={14} />{error}</p>
-  {:else if hint}
-    <p class="note" id="{inputId}-note">{hint}</p>
+  {:else if note}
+    <p class="note" id="{inputId}-note">{note}</p>
   {/if}
 </div>
 

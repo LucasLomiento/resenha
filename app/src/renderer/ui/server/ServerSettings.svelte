@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { P } from '../../../../../shared/protocol'
   import { client } from '../../lib/client.svelte'
   import { m } from '../../lib/i18n.svelte'
-  import { ui, type GuildSettingsPage } from '../../lib/ui.svelte'
+  import { guardScreen, ui, type GuildSettingsPage } from '../../lib/ui.svelte'
   import { SettingsLayout, type IconName, type SettingsNavEntry } from '../kit'
   import AuditPage from './settings/AuditPage.svelte'
   import BansPage from './settings/BansPage.svelte'
@@ -15,6 +16,7 @@
   const target = $derived(ui.guildSettings)
   const guild = $derived(target ? (client.guilds[target.guildId] ?? null) : null)
   const unsaved = new Unsaved()
+  onMount(() => guardScreen('guildSettings', () => unsaved.blocked()))
 
   // Saiu do servidor (ou foi expulso, ou ele foi excluído): a tela fecha sozinha.
   $effect(() => {

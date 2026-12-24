@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { client } from '../../lib/client.svelte'
   import { i18n, m } from '../../lib/i18n.svelte'
   import { seesPlatform } from '../../lib/profile'
   import { searchSettings, type SettingEntry } from '../../lib/settings-search'
-  import { confirmAction, openSetting, ui, type SettingsPage } from '../../lib/ui.svelte'
+  import { confirmAction, guardScreen, openSetting, ui, type SettingsPage } from '../../lib/ui.svelte'
   import { Icon, SettingsLayout, type SettingsNavEntry } from '../kit'
   import { Unsaved } from '../server/unsaved.svelte'
   import AppPage from './AppPage.svelte'
@@ -20,6 +20,7 @@
   const t = $derived(m.settings)
   /** Perfil com alteração pendente: não fecha nem troca de página sem salvar ou desfazer. */
   const unsaved = new Unsaved()
+  onMount(() => guardScreen('settings', () => unsaved.blocked()))
   const admin = $derived<SettingsNavEntry[]>([{ heading: t.nav.admin }, { id: 'platform', label: t.pages.platform, icon: 'shield' }])
 
   // Conta em cima, app embaixo; o painel da plataforma só pro dono dela (e, só pra ver, pro melhor amigo dele).
@@ -78,7 +79,7 @@
   }
 
   function onSearchKey(event: KeyboardEvent) {
-    if (!results) return
+    if (!results || event.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       picked = (picked + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % Math.max(results.length, 1)

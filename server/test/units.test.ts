@@ -144,6 +144,20 @@ describe('prévia de link', () => {
     expect(extractUrls('1 https://a.com 2 https://b.com 3 https://c.com 4 https://d.com')).toHaveLength(3)
   })
 
+  it('acha o site escrito sem https://, e só ele', () => {
+    expect(extractUrls('olha idail.com.br, www.a.com e youtu.be/abc')).toEqual(['https://idail.com.br', 'https://www.a.com', 'https://youtu.be/abc'])
+    expect(extractUrls('leia.md, main.ts, 1.18.3, oi.tudo bem, a@b.com, `site.com`, <site.com>')).toEqual([])
+    expect(extractUrls('[o vídeo](https://a.com/x_(y)) e **b.com**')).toEqual(['https://a.com/x_(y)', 'https://b.com'])
+  })
+
+  it('o mesmo endereço escrito de dois jeitos é uma prévia só', () => {
+    expect(extractUrls('site.com https://site.com https://site.com/ HTTPS://SITE.COM b.com')).toEqual(['https://site.com', 'https://b.com'])
+  })
+
+  it('link dentro de spoiler não ganha prévia (ela contaria o segredo)', () => {
+    expect(extractUrls('o final: ||https://a.com/final.png|| e b.com')).toEqual(['https://b.com'])
+  })
+
   it('não busca endereço interno (SSRF)', () => {
     for (const bad of [
       'http://localhost/x',

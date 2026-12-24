@@ -649,6 +649,14 @@ export function searchEmoji(query: string, limit = 48): EmojiEntry[] {
   return [...starts, ...contains].slice(0, limit)
 }
 
+/** O emoji de um `:nome:` escrito inteiro: o nome no idioma do app, ou o código de sempre, em inglês (`:fire:`). */
+export function emojiNamed(name: string): string | null {
+  const q = fold(name)
+  const english = namesFor('en')
+  const found = ALL_EMOJI.find((x) => emojiName(x) === q) ?? ALL_EMOJI.find((x) => english?.get(x.e)?.split(' ')[0] === q)
+  return found?.e ?? null
+}
+
 const RECENT_KEY = 'resenha.recentEmoji'
 const DEFAULT_RECENT = ['👍', '😂', '❤️', '🔥', '😭', '👀', '🎉', '🙏']
 

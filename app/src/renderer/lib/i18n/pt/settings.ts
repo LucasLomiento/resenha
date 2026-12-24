@@ -342,6 +342,8 @@ export default {
 
   voice: {
     systemDefault: 'Padrão do sistema',
+    /** O aparelho escolhido não está mais ligado no computador. */
+    unplugged: 'Desconectado, usando o padrão',
     noMic: (message: string) => `Sem acesso ao microfone: ${message}`,
     noCamera: (message: string) => `Não deu pra abrir a câmera: ${message}`,
     audio: {

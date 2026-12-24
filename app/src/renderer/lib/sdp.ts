@@ -49,6 +49,49 @@ export function tuneScreenOpus(sdp: string, mids: Set<string>): string {
     .join('')
 }
 
+/**
+ * Até onde o controle de banda pode medir a conexão (kbps), em todas as seções. Sem um teto
+ * escrito aqui, o WebRTC nunca testa acima de 5 Mbps: a tela em 1440p (12 Mbps) subia aos poucos e
+ * levava uns 25 s pra chegar na qualidade certa. Não é quanto a tela gasta: isso continua sendo o
+ * `maxBitrate` de cada envio. Vai no som também: o teto é da conexão inteira, e a última seção
+ * aplicada sem ele apagava o que a do vídeo tinha acabado de pôr.
+ */
+export function tuneCeiling(sdp: string, maxKbps: number): string {
+  if (!sdp || !(maxKbps > 0)) return sdp
+  const extra = { 'x-google-max-bitrate': String(Math.round(maxKbps)) }
+  return sdp
+    .split(/(?=\r\nm=)/)
+    .map((section) => {
+      for (const [line, pt] of section.matchAll(/\r\na=rtpmap:(\d+) (?:VP8\/|VP9\/|H264\/|AV1\/|opus\/)\S+/gi)) {
+        const fmtp = new RegExp(`\\r\\na=fmtp:${pt} ([^\\r\\n]*)`)
+        section = fmtp.test(section)
+          ? section.replace(fmtp, (_, existing: string) => `\r\na=fmtp:${pt} ${mergeFmtp(existing, extra)}`)
+          : section.replace(line, `${line}\r\na=fmtp:${pt} ${mergeFmtp('', extra)}`)
+      }
+      return section
+    })
+    .join('')
+}
+
+/** Nome do stream do som da tela depois de separado da imagem (ver `splitScreenSound`). */
+export const soundOf = (streamId: string) => `${streamId}-som`
+
+/**
+ * Separa o som da tela da imagem no sincronismo do WebRTC (que junta as faixas do mesmo stream), na
+ * descrição de quem compartilha. O sincronismo dele se perde quando o som para por uns segundos
+ * (jogo em silêncio, aparelho trocado) ou depois de um engasgo da rede, e aí vai segurando a imagem
+ * até quase 1 s atrás do som. Soltas, cada uma toca assim que chega, com poucos ms de diferença.
+ */
+export function splitScreenSound(sdp: string, isScreen: (streamId: string) => boolean): string {
+  return sdp
+    .split(/(?=\r\nm=)/)
+    .map((section) => {
+      if (!section.startsWith('\r\nm=audio ')) return section
+      return section.replace(/(\r\na=(?:ssrc:\d+ )?msid:)(\S+)/g, (line, head: string, id: string) => (isScreen(id) ? head + soundOf(id) : line))
+    })
+    .join('')
+}
+
 /** Mids das seções de áudio cujo stream (pelo `a=msid`) é desse tipo, numa descrição. */
 export function audioMidsOf(sdp: string, wanted: (streamId: string) => boolean): Set<string> {
   const mids = new Set<string>()

@@ -5,7 +5,7 @@
   import { MicPipeline } from '../../lib/mic'
   import { settings, type VideoCodec } from '../../lib/settings.svelte'
   import { client } from '../../lib/client.svelte'
-  import { listDevices, namedDevices, setSink } from '../../lib/devices'
+  import { isMissing, listDevices, namedDevices, setSink } from '../../lib/devices'
   import { ui } from '../../lib/ui.svelte'
   import { Button, Icon, Meter, PageHeader, Row, Section, Segmented, Select, Switch } from '../kit'
   import VideoTile from '../VideoTile.svelte'
@@ -16,11 +16,14 @@
   let inputs = $state<MediaDeviceInfo[]>([])
   let outputs = $state<MediaDeviceInfo[]>([])
   let cameras = $state<MediaDeviceInfo[]>([])
+  let loaded = $state(false)
 
-  function options(list: MediaDeviceInfo[], fallback: string) {
+  function options(list: MediaDeviceInfo[], fallback: string, chosen: string) {
     return [
       { value: 'default', label: t.systemDefault },
       ...namedDevices(list).map((d) => ({ value: d.deviceId, label: d.label || fallback })),
+      // Continua escolhido (volta a valer quando ligar de novo), e o campo diz por que não está em uso.
+      ...(loaded && isMissing(list, chosen) ? [{ value: chosen, label: t.unplugged }] : []),
     ]
   }
 
@@ -29,6 +32,7 @@
     inputs = found.inputs
     outputs = found.outputs
     cameras = found.cameras
+    loaded = true
   }
 
   onMount(() => {
@@ -172,14 +176,14 @@
 <Section title={t.audio.section}>
   <Row label={t.audio.input} setting="voice.input">
     <div class="select">
-      <Select label={t.audio.input} options={options(inputs, t.audio.input)} bind:value={settings.inputDevice} onchange={micChanged} />
+      <Select label={t.audio.input} options={options(inputs, t.audio.input, settings.inputDevice)} bind:value={settings.inputDevice} onchange={micChanged} />
     </div>
   </Row>
   <!-- Celular: o som sai pelo que o Android escolher (alto-falante ou fone). -->
   {#if client.desktop}
     <Row label={t.audio.output} setting="voice.output">
       <div class="select">
-        <Select label={t.audio.outputLabel} options={options(outputs, t.audio.speaker)} bind:value={settings.outputDevice} onchange={() => call.applyOutput()} />
+        <Select label={t.audio.outputLabel} options={options(outputs, t.audio.speaker, settings.outputDevice)} bind:value={settings.outputDevice} onchange={() => call.applyOutput()} />
       </div>
     </Row>
   {/if}
@@ -247,7 +251,7 @@
   {#if client.desktop}
     <Row label={t.camera.device} setting="voice.camera">
       <div class="select">
-        <Select label={t.camera.label} options={options(cameras, t.camera.label)} bind:value={settings.cameraDevice} onchange={cameraChanged} />
+        <Select label={t.camera.label} options={options(cameras, t.camera.label, settings.cameraDevice)} bind:value={settings.cameraDevice} onchange={cameraChanged} />
       </div>
     </Row>
   {/if}

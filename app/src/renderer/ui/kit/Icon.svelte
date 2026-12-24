@@ -28,6 +28,7 @@
   import Download from '@lucide/svelte/icons/download'
   import Ellipsis from '@lucide/svelte/icons/ellipsis'
   import Eye from '@lucide/svelte/icons/eye'
+  import EyeOff from '@lucide/svelte/icons/eye-off'
   import FaceSmile from '@lucide/svelte/icons/face-slightly-smiling'
   import FaceSmilePlus from '@lucide/svelte/icons/face-slightly-smiling-plus'
   import FileIcon from '@lucide/svelte/icons/file'
@@ -147,6 +148,7 @@
     emoji: FaceSmile,
     'emoji-plus': FaceSmilePlus,
     eye: Eye,
+    'eye-off': EyeOff,
     file: FileIcon,
     folder: Folder,
     fullscreen: Fullscreen,

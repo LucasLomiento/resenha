@@ -9,6 +9,7 @@ import {
   Menu,
   powerMonitor,
   safeStorage,
+  screen,
   session,
   shell,
   type Streams,
@@ -57,6 +58,7 @@ import {
   spotifyWant,
 } from './spotify'
 import { checkForUpdates, downloadUpdate, installUpdate, setUpdaterCall, setUpdaterCleanup, setupUpdater, takeRejoin, updateState } from './updater'
+import { fitWindow, loadWindow, MIN_SIZE, trackWindow } from './window-state'
 
 // RESENHA_PROFILE=b roda uma segunda instância com outra conta no mesmo PC.
 const profile = process.env.RESENHA_PROFILE
@@ -103,6 +105,10 @@ app.commandLine.appendSwitch(
     'WebRtcHideLocalIpsWithMdns',
   ].join(','),
 )
+// Quando a tela abre, o WebRTC mede a conexão mandando um pouco mais do que já sabe que passa; o
+// padrão dele limita isso ao dobro da estimativa (que vem só da voz), e a tela demorava pra chegar
+// na qualidade escolhida. Sem esse limite, mede direto o que a tela pede (ver `BANDWIDTH_CEILING`).
+app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Bwe-AllocationProbing/alloc_p1:0.25,alloc_p2:1,alloc_current_bwe_limit:100/')
 // Captura de tela pelo PipeWire. Os atalhos globais no Wayland não vão pelo portal do Chromium
 // (o GlobalShortcutsPortal pula o bind e no KDE 6.7.4+ o atalho fica inativo): o app fala com o
 // portal sozinho (portal-shortcuts.ts) ou, no Hyprland, cria os binds (hyprland.ts).
@@ -154,9 +160,15 @@ const hidden = process.env.RESENHA_HIDDEN === '1'
 /** Aberto pelo início automático do sistema: fica quietinho na bandeja. */
 const startedHidden = process.argv.includes('--hidden')
 
+/** Estava maximizada ao fechar: maximiza quando ela aparecer (maximizar escondida mostraria a janela). */
+let maximizeOnShow = false
+
 function showWindow() {
-  if (!win) return
+  // No teste a janela nunca aparece.
+  if (!win || hidden) return
   if (win.isMinimized()) win.restore()
+  if (maximizeOnShow) win.maximize()
+  maximizeOnShow = false
   win.show()
   win.focus()
 }
@@ -172,11 +184,17 @@ function pushToTalk(down: boolean) {
 }
 
 function createWindow() {
+  // No Hyprland quem cuida do tamanho e do lugar é ele (guardar o de uma janela em mosaico só atrapalharia).
+  const remembers = !isHyprland || hidden
+  const stateFile = join(app.getPath('userData'), 'window.json')
+  const primaryArea = screen.getPrimaryDisplay()
+  const areas = [primaryArea, ...screen.getAllDisplays().filter((d) => d.id !== primaryArea.id)].map((d) => d.workArea)
+  const { maximized, ...bounds } = remembers ? loadWindow(stateFile, areas) : fitWindow(null, areas)
+  maximizeOnShow = maximized
   win = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 940,
-    minHeight: 560,
+    ...bounds,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     title: 'Resenha',
     backgroundColor: '#09090b',
     autoHideMenuBar: true,
@@ -203,6 +221,7 @@ function createWindow() {
     if (details.isMainFrame && !details.isSameDocument) inkStop()
   })
   attachContextMenu(win)
+  if (remembers) trackWindow(win, stateFile, () => maximizeOnShow)
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
@@ -218,7 +237,7 @@ function createWindow() {
       if (!hasTray()) win?.minimize()
       return
     }
-    win?.show()
+    showWindow()
   })
   // Fechar a janela com a bandeja ligada só esconde; a call continua.
   win.on('close', (event) => {
@@ -486,7 +505,10 @@ handle('turnstile:verify', (_event, server: string): Promise<string | null> => {
     popup.on('closed', () => {
       if (!done) resolve(null)
     })
-    popup.loadURL(`${origin}/verify`)
+    // Sem internet ou com o servidor fora, a janelinha ficava em branco na frente do app: fecha, e o cadastro diz o que faltou.
+    popup.loadURL(`${origin}/verify`).catch((err: { code?: string }) => {
+      if (err?.code !== 'ERR_ABORTED' && !popup.isDestroyed()) popup.close()
+    })
   })
 })
 
@@ -527,6 +549,9 @@ listen('call-state', (_event, state: CallState) => {
   showCallState(state, win, showWindow, dispatch)
   setUpdaterCall(state.inCall)
 })
+
+// O Wayland não conta pros apps quando alguém mexe no computador (o Electron responde sempre 0, "mexendo agora").
+handle('idle:seconds', () => (portalPicker ? null : powerMonitor.getSystemIdleTime()))
 
 // Não lidas (menções e mensagens privadas) no ícone do app, onde o sistema mostra (KDE, GNOME com dock, macOS).
 listen('unread', (_event, count: number) => {

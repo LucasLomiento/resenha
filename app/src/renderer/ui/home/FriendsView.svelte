@@ -28,7 +28,7 @@
   const outgoing = $derived((home?.friends ?? []).filter((f) => f.state === 'outgoing').sort(byName))
   const blocked = $derived([...(home?.blocked ?? [])].sort((a, b) => fmt.compare(a.name, b.name)))
 
-  const term = $derived(fold(search.trim()))
+  const term = $derived(fold(search.trim().replace(/^@/, '')))
   const matches = (user: User) => !term || fold(user.name).includes(term) || user.username.includes(term)
 
   // ---------- Quem está em call (servidores em comum) ----------

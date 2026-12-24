@@ -4,6 +4,7 @@ import type { Api } from './api'
 import { userColor } from './format'
 import { m } from './i18n.svelte'
 import { InkShare, cleanInk, type InkMessage, type InkPolicy } from './ink.svelte'
+import { micReturned } from './devices'
 import { captureScreen, getCameraStream, getMicTrack, stopCapture } from './media'
 import { MicPipeline } from './mic'
 import { MusicBot, cleanMusicMessage, type MusicError, type MusicOp, type MusicReply, type MusicShare } from './music.svelte'
@@ -202,7 +203,7 @@ export class Call {
   /** connId -> esperando quem assiste responder se conseguiu puxar do SFU. */
   private sfuWaiting = new Map<string, ReturnType<typeof setTimeout>>()
   /** A tela que eu assisto pelo SFU. */
-  private sfuWatch: { connId: string; viewer: SfuViewer; session: string } | null = null
+  private sfuWatch: { connId: string; viewer: SfuViewer; info: SfuScreen } | null = null
   /** Bytes que passaram pelo Cloudflare (TURN e SFU) e ainda não foram contados no servidor. */
   private mediaBytes = 0
   private mediaReportAt = 0
@@ -245,6 +246,7 @@ export class Call {
         this.deps.musicStopped(error)
       },
     })
+    void this.watchMics()
   }
 
   get peerList(): Peer[] {
@@ -528,6 +530,26 @@ export class Call {
     }
   }
 
+  /** Microfone religado no meio da call: volta pra ele (antes ficava no padrão até sair e entrar). */
+  private async watchMics() {
+    const devices = navigator.mediaDevices
+    if (!devices?.addEventListener) return
+    const list = () => devices.enumerateDevices().catch((): MediaDeviceInfo[] => [])
+    let known = await list()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // Um fone Bluetooth aparece e some algumas vezes até assentar: olha a lista quando ela para.
+    devices.addEventListener('devicechange', () => {
+      clearTimeout(timer)
+      timer = setTimeout(async () => {
+        const before = known
+        known = await list()
+        if (!this.channelId || !micReturned(before, known, settings.inputDevice)) return
+        // Ainda não deu pra abrir: segue com o de agora, sem incomodar.
+        await this.openMic(this.session).catch((err) => console.warn('[call] o microfone voltou, mas não abriu', err))
+      }, 1000)
+    })
+  }
+
   /** Redução de ruído ou limiar mudou: aplica na hora, sem reabrir o microfone. */
   updateMicProcessing() {
     this.mic?.update()
@@ -809,8 +831,13 @@ export class Call {
       inkOpen: () => {
         if (this.localScreen) peer.sendInk(this.ink.policy())
       },
-      watchRequest: (watching) => {
+      watchRequest: (watching, again) => {
         if (peer.closed) return
+        // Larga e pede de novo só pra zerar o atraso (`Peer.checkScreen`): segue assistindo, sem som de saída nem de chegada.
+        if (again && this.localScreen && this.watchers[member.connId]) {
+          if (!watching) return void peer.sendScreen(null, null)
+          if (!this.sfuShare) return void peer.sendScreen(this.localScreen, this.videoOptions())
+        }
         if (watching && this.localScreen) peer.sendInk(this.ink.policy())
         const before = !!this.watchers[member.connId]
         this.watchers[member.connId] = watching
@@ -1402,19 +1429,38 @@ export class Call {
     // Sala direta: a tela vem direto (quem compartilha com app antigo ainda oferece o SFU).
     if (!this.relayAsked || this.watching !== connId || !api || !this.ice) return peer.replySfu(false)
     // Já estou puxando essa mesma publicação. Outra sessão (ele parou e voltou a transmitir) puxa de novo.
-    if (this.sfuWatch?.connId === connId && this.sfuWatch.session === info.session) return peer.replySfu(true)
+    if (this.sfuWatch?.connId === connId && this.sfuWatch.info.session === info.session) return peer.replySfu(true)
     const room = this.sfuRoom()
     if (!room) return peer.replySfu(false)
     try {
       const viewer = await SfuViewer.start(api, room, info, this.ice.servers)
       if (this.watching !== connId) return viewer.close()
       this.stopSfuWatch()
-      this.sfuWatch = { connId, viewer, session: info.session }
+      this.sfuWatch = { connId, viewer, info }
       this.screens = { ...this.screens, [connId]: viewer.stream }
       peer.replySfu(true)
     } catch (err) {
       console.warn('[sfu] não deu pra puxar a tela; segue direta', err)
       peer.replySfu(false)
+    }
+  }
+
+  /** A tela pelo SFU ficou presa no atraso: puxa de novo, e só troca quando a nova já está chegando. */
+  private async refreshSfuWatch() {
+    const current = this.sfuWatch
+    const api = this.deps.api()
+    const room = this.sfuRoom()
+    if (!current || !api || !this.ice || !room) return
+    try {
+      const viewer = await SfuViewer.start(api, room, current.info, this.ice.servers)
+      if (this.sfuWatch !== current) return viewer.close()
+      viewer.monitor = current.viewer.monitor
+      this.sfuWatch = { ...current, viewer }
+      this.screens = { ...this.screens, [current.connId]: viewer.stream }
+      this.mediaBytes += await current.viewer.newBytes()
+      current.viewer.close()
+    } catch (err) {
+      console.warn('[sfu] não deu pra puxar a tela de novo; segue a que estava', err)
     }
   }
 
@@ -1614,6 +1660,7 @@ export class Call {
         // Por último: pode refazer a conexão.
         this.pickRoute(peer, stats)
       }
+      if (this.watching && !this.viaSfu) await this.peers.get(this.watching)?.checkScreen()
       if (this.sfuWatch) {
         this.mediaBytes += await this.sfuWatch.viewer.newBytes()
         // O SFU caiu: volta pra cópia direta.
@@ -1621,7 +1668,7 @@ export class Call {
           const { connId } = this.sfuWatch
           this.stopSfuWatch()
           this.peers.get(connId)?.replySfu(false)
-        }
+        } else if (await this.sfuWatch?.viewer.stuck()) await this.refreshSfuWatch()
       }
       if (this.sfuShare?.failed) this.leaveSfu('a conexão com o SFU caiu')
       void this.reportMedia()

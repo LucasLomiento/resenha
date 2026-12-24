@@ -25,6 +25,9 @@ export function closeTopLayer(): boolean {
   return true
 }
 
+/** Tem modal, menu ou visualizador aberto? */
+export const layerOpen = () => stack.length > 0
+
 /** Registra uma camada aberta; devolve a função que a tira da pilha (chame ao fechar). */
 export function pushLayer(close: () => void): () => void {
   if (!listening) {

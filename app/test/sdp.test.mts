@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { audioMidsOf, candidateFamily, ipFamily, keepFamily, tuneScreenOpus } from '../src/renderer/lib/sdp.ts'
+import { audioMidsOf, candidateFamily, ipFamily, keepFamily, soundOf, splitScreenSound, tuneCeiling, tuneScreenOpus } from '../src/renderer/lib/sdp.ts'
 
 // Oferta de quem compartilha: voz (mid 0), vídeo da tela (mid 1) e áudio da tela (mid 2).
 const OFFER = [
@@ -66,4 +66,28 @@ test('presa no IPv4: os candidatos IPv6 saem do SDP e o resto fica igual', () =>
   for (const line of [V4, SRFLX, MDNS]) assert.ok(kept.includes(line))
   assert.ok(kept.startsWith(OFFER.trimEnd()))
   assert.ok(keepFamily(sdp, 'ipv6').includes(V6) && !keepFamily(sdp, 'ipv6').includes('192.168.1.15 50000 typ host'))
+})
+
+test('teto da medição vai em todas as seções, sem perder o que já estava no fmtp', () => {
+  const tuned = tuneCeiling(OFFER, 30_000)
+  assert.equal(tuned.match(/a=fmtp:111 minptime=10;useinbandfec=1;x-google-max-bitrate=30000/g)?.length, 2)
+  assert.ok(tuned.includes('a=rtpmap:96 VP9/90000\r\na=fmtp:96 x-google-max-bitrate=30000\r\n'))
+  // Aplicar de novo não repete o parâmetro.
+  assert.equal(tuneCeiling(tuned, 30_000), tuned)
+  assert.equal(tuneCeiling(OFFER, 0), OFFER)
+})
+
+test('teto não encosta no reenvio (rtx) nem na correção de erro', () => {
+  const sdp = 'v=0\r\nm=video 9 X 96 97 98\r\na=mid:0\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\na=rtpmap:98 ulpfec/90000\r\n'
+  assert.equal(tuneCeiling(sdp, 30_000), sdp.replace('VP8/90000\r\n', 'VP8/90000\r\na=fmtp:96 x-google-max-bitrate=30000\r\n'))
+})
+
+test('som da tela sai do sincronismo com a imagem; a voz e a imagem ficam como estavam', () => {
+  const split = splitScreenSound(OFFER, (id) => id === 'screen-stream')
+  assert.ok(split.includes(`a=msid:${soundOf('screen-stream')} screen-audio`))
+  assert.ok(split.includes('a=msid:screen-stream screen-video'))
+  assert.ok(split.includes('a=msid:mic-stream mic-track'))
+  assert.equal(splitScreenSound(OFFER, () => false), OFFER)
+  // O estéreo continua achando o som da tela pelo nome novo.
+  assert.deepEqual([...audioMidsOf(split, (id) => id === soundOf('screen-stream'))], ['2'])
 })
