@@ -1,10 +1,11 @@
-## 1.20.0 — Compartilhar a tela com o grupo ficou mais leve
+## 1.21.0 — Mais fôlego pro jogo durante a transmissão
 
-- **Uma codificação para o grupo.** Quando duas ou mais pessoas com aparelhos compatíveis assistem em uma sala P2P, o Resenha comprime cada quadro uma vez e envia o mesmo vídeo direto pra cada uma. Isso deixa mais processamento livre pro jogo. O upload ainda aumenta a cada espectador.
-- **Escolha 30 ou 60 fps** antes de compartilhar ou pelo painel **Ao vivo** durante a transmissão. Se o jogo estiver pesado, experimente 30 fps. O app também ajusta a qualidade quando o computador ou a conexão chegam ao limite.
-- **Novo modo Auto em Voz e vídeo.** O Resenha usa H.264 no vídeo compartilhado pelo grupo e VP9 no envio individual. Se você usava VP9, a atualização seleciona Auto uma vez. Dá pra escolher VP9 de novo a qualquer momento.
+- **NVENC no Linux com Wayland.** Com uma placa NVIDIA e o suporte do GStreamer, o Resenha usa a placa pra codificar a tela desde o primeiro espectador em salas P2P. O modo Auto escolhe H.264. Também dá pra escolher AV1 se a placa tiver suporte. Todos os espectadores compatíveis recebem o mesmo vídeo, com uma só codificação.
+- **A prévia pausa quando você volta pro jogo.** Quem assiste continua recebendo a transmissão. Ao voltar pro Resenha, a prévia reaparece.
+- **Rabiscos só para quem assiste.** No Wayland, essa opção vem ligada e os desenhos aparecem sobre o vídeo de quem assiste. Se quiser vê-los no seu monitor, desligue **Só para quem assiste** no painel **Ao vivo**. A camada agora redesenha só as áreas afetadas, a cerca de 30 fps, e espera três segundos antes de se esconder.
+- **Confira o encoder em Ao vivo.** O painel avisa quando identifica que a CPU está codificando. Se isso acontecer com AV1 durante o jogo, experimente H.264 ou Auto. Em 1440p, o limite de H.264 subiu de 12 para 18 Mbps por espectador.
 
-**Pra aproveitar a melhoria, atualizem o app de quem transmite e de quem assiste.** Quem estiver numa versão antiga ou tiver um aparelho incompatível ainda pode assistir com um envio separado. Nas estatísticas do player, **WebCodecs P2P** indica que a transmissão usa a codificação compartilhada.
+**Atualizem o app de quem transmite e de quem assiste** pra todos verem os rabiscos no vídeo. No Linux, a opção de NVENC fica em **Configurações → Voz e vídeo → Avançado**. Se o encoder nativo não iniciar, o Resenha tenta a captura normal do Electron.
 
 ## Como atualizar
 

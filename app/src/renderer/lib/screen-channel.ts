@@ -1,5 +1,6 @@
 // Vídeo já comprimido, em um canal ordenado da própria conexão P2P. O áudio continua em Opus/RTP.
 // Os controles e as partes de cada quadro chegam em ordem. App antigo não anuncia suporte.
+import type { EncoderKind } from './encoder'
 import type { VideoStats } from './peer'
 import type { VideoCodec } from './settings.svelte'
 
@@ -20,11 +21,16 @@ export function packets(chunk: EncodedVideoChunk): Uint8Array<ArrayBuffer>[] {
   if (!chunk.byteLength || chunk.byteLength > MAX_FRAME) throw new Error('tamanho do quadro')
   const bytes = new Uint8Array(chunk.byteLength)
   chunk.copyTo(bytes)
+  return packetBytes(bytes, chunk.type === 'key')
+}
+
+export function packetBytes(bytes: Uint8Array, key: boolean): Uint8Array<ArrayBuffer>[] {
+  if (!bytes.length || bytes.length > MAX_FRAME) throw new Error('tamanho do quadro')
   const parts = []
   for (let i = 0; i < bytes.length; i += PART) {
     const end = Math.min(i + PART, bytes.length)
     const packet = new Uint8Array(end - i + 1)
-    packet[0] = (chunk.type === 'key' ? KEY : 0) | (end === bytes.length ? LAST : 0)
+    packet[0] = (key ? KEY : 0) | (end === bytes.length ? LAST : 0)
     packet.set(bytes.subarray(i, end), 1)
     parts.push(packet)
   }
@@ -38,6 +44,8 @@ class Meter {
   width = 0
   height = 0
   codec = ''
+  implementation = 'WebCodecs P2P'
+  encoder: EncoderKind = 'unknown'
   frame(width: number, height: number, bytes: number) {
     this.frames++
     this.bytes += bytes
@@ -51,7 +59,15 @@ class Meter {
     const bitrate = (this.bytes * 8) / seconds
     this.frames = this.bytes = 0
     this.at = now
-    return { fps, bitrate, width: this.width, height: this.height, implementation: 'WebCodecs P2P', codec: this.codec }
+    return {
+      fps,
+      bitrate,
+      width: this.width,
+      height: this.height,
+      implementation: this.implementation,
+      codec: this.codec,
+      encoder: this.encoder,
+    }
   }
 }
 
@@ -277,10 +293,17 @@ export class ScreenChannel {
     if (this.wanted) this.show()
   }
 
-  begin(codec: VideoCodec) {
+  get encoder() {
+    return this.sending ? { kind: this.meter.encoder, codec: this.meter.codec } : null
+  }
+
+  begin(codec: VideoCodec, encoder: EncoderKind = 'unknown') {
     this.sending = true
     this.meter = new Meter()
     this.meter.codec = codec
+    this.meter.encoder = encoder
+    if (encoder === 'nvenc') this.meter.implementation = 'NVIDIA NVENC'
+    if (encoder === 'cpu') this.meter.implementation = 'WebCodecs P2P · CPU'
     this.control('start:' + ++this.sendingId + ':' + codec)
     this.sent = this.confirmed = 0
     this.lastAck = this.waitingSince = 0

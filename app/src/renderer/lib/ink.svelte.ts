@@ -1,13 +1,9 @@
-// Rabiscos na tela de quem compartilha (como nas chamadas do Slack).
-//
-// Quem assiste desenha por cima da transmissão; os traços vão direto pra quem
-// compartilha (canal de dados da conexão P2P), com as posições de 0 a 1 em
-// relação à tela inteira, então a resolução de cada um não importa. Quem
-// compartilha mostra tudo numa camada por cima do monitor (main/ink.ts), e
-// como ela está no monitor transmitido, todo mundo que assiste vê na própria
-// transmissão. Só vale compartilhando o monitor inteiro.
+// Quem assiste manda os traços pelo canal de dados P2P com coordenadas de 0 a 1.
+// Quem compartilha valida e repassa aos demais players ou, se preferir e estiver
+// compartilhando o monitor inteiro, mostra na camada local (main/ink.ts).
 
 import type { InkMonitor } from '../../preload/api'
+import { nativeCapture } from './nvenc'
 import { settings } from './settings.svelte'
 
 export type InkTool = 'laser' | 'pen'
@@ -23,14 +19,16 @@ export interface InkScreen {
 
 /** O que vai pelo canal de dados entre quem assiste e quem compartilha. */
 export type InkMessage =
-  /** Quem compartilha avisa se dá pra rabiscar (monitor inteiro, camada aberta, permitido). */
-  | { t: 'ink.policy'; allowed: boolean; reason?: InkBlocked; screen?: InkScreen }
+  /** Quem compartilha avisa se dá pra rabiscar e onde os traços aparecem. */
+  | { t: 'ink.policy'; allowed: boolean; viewersOnly?: boolean; reason?: InkBlocked; screen?: InkScreen }
   /** Pedaço de um traço: pontos novos (x, y, x, y...) desde o último pedaço. */
   | { t: 'ink.stroke'; id: string; tool: InkTool; points: number[]; end?: boolean }
   | { t: 'ink.ping'; x: number; y: number }
   /** Quem compartilha apagou tudo (quem desenha apaga o próprio eco também). */
   | { t: 'ink.clear' }
 
+export type InkDraw = Extract<InkMessage, { t: 'ink.stroke' | 'ink.ping' }>
+export type ViewerInk = { author: string; name: string; color: string; draw: InkDraw }
 export type InkPolicy = Omit<Extract<InkMessage, { t: 'ink.policy' }>, 't'>
 
 const BLOCKED: InkBlocked[] = ['disabled', 'window', 'unsupported', 'starting', 'failed']
@@ -75,6 +73,7 @@ export function cleanInk(raw: unknown): InkMessage | null {
     return {
       t: 'ink.policy',
       allowed: msg.allowed === true,
+      viewersOnly: msg.viewersOnly === true,
       ...(reason ? { reason } : {}),
       ...(width && height ? { screen: { width, height } } : {}),
     }
@@ -106,6 +105,7 @@ export class InkShare {
   status = $state<InkStatus>('off')
   monitors = $state.raw<InkMonitor[]>([])
   monitor = $state.raw<InkMonitor | null>(null)
+  viewersOnly = $state(false)
   private track: MediaStreamTrack | null = null
   private rate = new Map<string, number[]>()
   /**
@@ -117,7 +117,7 @@ export class InkShare {
   /** `emit`: manda pra todo mundo que assiste (permissão mudou, apagou tudo). */
   constructor(private emit: (msg: InkMessage) => void) {
     window.resenha?.ink.onClosed(() => {
-      if (this.status === 'on') this.set('failed')
+      if (!this.viewersOnly && this.status === 'on') this.set('failed')
     })
   }
 
@@ -131,7 +131,7 @@ export class InkShare {
     const status = this.status
     if (status === 'on') {
       const m = this.monitor
-      return { t: 'ink.policy', allowed: true, ...(m ? { screen: { width: m.width, height: m.height } } : {}) }
+      return { t: 'ink.policy', allowed: true, viewersOnly: this.viewersOnly, ...(m ? { screen: { width: m.width, height: m.height } } : {}) }
     }
     return { t: 'ink.policy', allowed: false, ...(status !== 'off' ? { reason: status } : {}) }
   }
@@ -146,18 +146,24 @@ export class InkShare {
    * de cada um até ele aparecer na captura. Os rabiscos só aparecem no monitor que está
    * sendo transmitido: sem achar ele, ficam desligados (nada de chutar ou perguntar).
    */
-  async begin(track: MediaStreamTrack) {
+  async begin(track: MediaStreamTrack, viewersOnly = this.viewersOnly) {
+    this.viewersOnly = viewersOnly
     this.track = track
     const generation = ++this.generation
     const stale = () => this.generation !== generation
     const surface = (track.getSettings() as MediaTrackSettings & { displaySurface?: string }).displaySurface
-    if (surface === 'browser') return this.set('window')
     if (!settings.inkAllowed) return this.set('disabled')
+    // No modo de jogo não abre nem a sondagem do monitor, mesmo com vários monitores iguais.
+    if (viewersOnly) return this.set('on')
+    if (surface === 'browser') return this.set('window')
     this.set('starting')
     const monitors = await window.resenha.ink.monitors()
     if (stale()) return
     if (!monitors) return this.set('unsupported')
     this.monitors = [...monitors].sort((a, b) => a.x - b.x || a.y - b.y)
+    const source = nativeCapture(track)
+    if (source && !source.monitor) return this.set('window')
+    source?.need('ink', true)
     const reader = new FrameReader(track)
     try {
       const size = await reader.size()
@@ -185,6 +191,7 @@ export class InkShare {
       this.set('failed')
     } finally {
       reader.close()
+      if (!stale() || this.track !== track) source?.need('ink', false)
     }
   }
 
@@ -241,6 +248,17 @@ export class InkShare {
     this.set(result.ok ? 'on' : result.error === 'unsupported' ? 'unsupported' : 'failed')
   }
 
+  async setViewersOnly(value: boolean) {
+    settings.inkViewersOnly = value
+    if (!this.track || this.viewersOnly === value) return
+    this.generation++
+    nativeCapture(this.track)?.need('ink', false)
+    window.resenha.ink.stop()
+    this.monitor = null
+    this.set('starting')
+    await this.begin(this.track, value)
+  }
+
   /** Ligou ou desligou nas opções da transmissão. */
   async setEnabled(enabled: boolean) {
     settings.inkAllowed = enabled
@@ -248,6 +266,7 @@ export class InkShare {
     if (!enabled) {
       // Pra também a abertura que ainda estava em andamento.
       this.generation++
+      nativeCapture(this.track)?.need('ink', false)
       window.resenha.ink.stop()
       return this.set('disabled')
     }
@@ -266,13 +285,14 @@ export class InkShare {
   /** Apaga tudo (botão de quem compartilha). */
   clear() {
     if (this.status !== 'on') return
-    window.resenha.ink.event({ t: 'clear' })
+    if (!this.viewersOnly) window.resenha.ink.event({ t: 'clear' })
     this.emit({ t: 'ink.clear' })
   }
 
   /** Traço ou ping de alguém que assiste (`connId`), já conferido. */
-  receive(connId: string, name: string, color: string, msg: InkMessage) {
-    if (this.status !== 'on' || msg.t === 'ink.policy' || msg.t === 'ink.clear' || !this.within(connId)) return
+  receive(connId: string, name: string, color: string, msg: InkDraw) {
+    if (this.status !== 'on' || !this.within(connId)) return
+    if (this.viewersOnly) return 'relay'
     if (msg.t === 'ink.ping') {
       window.resenha.ink.event({ t: 'ping', x: msg.x, y: msg.y, name, color })
       return

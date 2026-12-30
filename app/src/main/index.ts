@@ -33,6 +33,7 @@ import {
 import { isLocale, localeFrom, mainLocale, setMainLocale, tm, type Locale } from './i18n'
 import { clearHyprShortcuts } from './hyprland'
 import { inkEvent, inkMonitors, inkStart, inkStop, onInkClosed } from './ink'
+import { controlNvenc, hasNvenc, openNvenc, stopNvenc } from './nvenc'
 import { clearPortalShortcuts } from './portal-shortcuts'
 import { isHyprland, loadPrefs, savePrefs } from './prefs'
 import {
@@ -204,8 +205,8 @@ function createWindow() {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      // Voz e tela continuam rodando liso com a janela escondida ou em outro workspace.
-      backgroundThrottling: false,
+      // Durante a call os relógios de mídia precisam continuar andando (ver call-state).
+      backgroundThrottling: !hidden,
       autoplayPolicy: 'no-user-gesture-required',
       spellcheck: true,
       // Testes automáticos: renderiza fora da tela, sem abrir janela no desktop.
@@ -218,8 +219,12 @@ function createWindow() {
   // Recarregou: a camada dos rabiscos era da transmissão de antes. Só a página do app: o
   // `did-start-loading` também dispara com iframe carregando (o Street View no meio da transmissão).
   win.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) inkStop()
+    if (details.isMainFrame && !details.isSameDocument) {
+      inkStop()
+      stopNvenc()
+    }
   })
+  win.webContents.on('render-process-gone', () => stopNvenc())
   attachContextMenu(win)
   if (remembers) trackWindow(win, stateFile, () => maximizeOnShow)
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -230,6 +235,15 @@ function createWindow() {
     if (url !== win?.webContents.getURL()) event.preventDefault()
   })
   win.on('focus', () => win?.flashFrame(false))
+  // Com o throttling desligado, o Chromium diz que a página continua visível até na bandeja.
+  if (!hidden) {
+    const visibility = () => win?.webContents.send('window:visible', win.isVisible() && !win.isMinimized())
+    win.on('hide', visibility)
+    win.on('minimize', visibility)
+    win.on('show', visibility)
+    win.on('restore', visibility)
+    win.webContents.on('did-finish-load', visibility)
+  }
   win.once('ready-to-show', () => {
     if (hidden) return
     if (startedHidden && prefs.startHidden) {
@@ -365,6 +379,10 @@ function setupDisplayMedia() {
   })
 }
 
+handle('nvenc:open', (event, options) => openNvenc(event.sender, options))
+listen('nvenc:control', (_event, id, msg) => controlNvenc(id, msg))
+listen('nvenc:stop', (_event, id) => stopNvenc(id))
+
 handle('share:sources', async (): Promise<CaptureSource[]> => {
   const sources = await desktopCapturer.getSources({
     types: ['screen', 'window'],
@@ -411,7 +429,8 @@ handle('platform:info', (): PlatformInfo => {
   else if (windowsScreenAudio) screenAudio = 'loopback-all'
   return {
     platform: process.platform,
-    portalPicker,
+    portalPicker: portalPicker || hasNvenc,
+    nvenc: hasNvenc,
     screenAudio,
     version: app.getVersion(),
     hyprland: isHyprland,
@@ -548,6 +567,8 @@ handle('desktop:set', async (_event, patch: Partial<DesktopPrefs>) => {
 listen('call-state', (_event, state: CallState) => {
   showCallState(state, win, showWindow, dispatch)
   setUpdaterCall(state.inCall)
+  const contents = win?.webContents
+  if (!hidden && contents && contents.getBackgroundThrottling() === state.inCall) contents.setBackgroundThrottling(!state.inCall)
 })
 
 // O Wayland não conta pros apps quando alguém mexe no computador (o Electron responde sempre 0, "mexendo agora").
@@ -647,6 +668,8 @@ handle('session:set', (_event, value: SavedSession | null) => {
     // atualize a bandeja, o selo e o atualizador, que ficavam em "na call" até o próximo login.
     showCallState({ inCall: false, muted: false, deafened: false, sharing: false, speaking: false }, win, showWindow, dispatch)
     setUpdaterCall(false)
+    stopNvenc()
+    if (!hidden) win?.webContents.setBackgroundThrottling(true)
     app.setBadgeCount(0)
     rmSync(unreadableFile(), { force: true })
     return rmSync(sessionFile(), { force: true })
@@ -709,6 +732,7 @@ function cleanup() {
   clearHyprShortcuts()
   clearPortalShortcuts()
   stopScreenAudio()
+  stopNvenc()
   inkStop()
   spotifyKill()
 }

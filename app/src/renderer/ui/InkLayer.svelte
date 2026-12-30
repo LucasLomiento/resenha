@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { m } from '../lib/i18n.svelte'
-  import { videoBox, type InkMessage, type InkScreen, type InkTool } from '../lib/ink.svelte'
+  import { videoBox, type InkMessage, type InkScreen, type InkTool, type ViewerInk } from '../lib/ink.svelte'
 
   /**
    * Camada pra rabiscar por cima da transmissão de alguém. Arrastar desenha
@@ -25,6 +25,8 @@
     screen,
     active,
     cleared,
+    viewersOnly,
+    subscribe,
     onsend,
   }: {
     video: HTMLVideoElement
@@ -37,6 +39,8 @@
     active: boolean
     /** Muda quando quem compartilha apaga tudo ou desliga: o eco some junto. */
     cleared: number
+    viewersOnly: boolean
+    subscribe: (show: (event: ViewerInk) => void) => () => void
     onsend: (msg: InkMessage) => void
   } = $props()
 
@@ -57,6 +61,8 @@
 
   type Point = [x: number, y: number, t: number]
   interface Stroke {
+    color: string
+    name: string
     tool: InkTool
     points: Point[]
     ended: number | null
@@ -67,6 +73,8 @@
   let drawing: { id: string; start: { x: number; y: number; t: number }; pending: number[]; stroking: boolean } | null = null
   let flushTimer: ReturnType<typeof setInterval> | null = null
   const strokes = new Map<string, Stroke>()
+  const pings: { x: number; y: number; at: number; name: string; color: string }[] = []
+  let lastDraw = -Infinity
   let frame = 0
 
   const now = () => performance.now() / 1000
@@ -74,7 +82,35 @@
   $effect(() => {
     void cleared
     strokes.clear()
+    pings.length = 0
     wake()
+  })
+
+  function ping(x: number, y: number, name: string, color: string) {
+    pings.push({ x, y, name, color, at: now() })
+    if (pings.length > 50) pings.shift()
+    wake()
+  }
+
+  $effect(() => {
+    if (!viewersOnly) return
+    return subscribe(({ author, name, color, draw }) => {
+      if (draw.t === 'ink.ping') return ping(draw.x, draw.y, name, color)
+      const id = author + ':' + draw.id
+      const t = now()
+      let s = strokes.get(id)
+      if (!s) {
+        if (strokes.size >= 200) strokes.delete(strokes.keys().next().value!)
+        s = { color, name, tool: draw.tool, points: [], updated: t, ended: null }
+        strokes.set(id, s)
+      }
+      for (let i = 0; i < draw.points.length && s.points.length < 4000; i += 2) {
+        s.points.push([draw.points[i], draw.points[i + 1], t])
+      }
+      s.updated = t
+      if (draw.end) s.ended = t
+      wake()
+    })
   })
 
   /** Ponto do mouse em 0..1 dentro da imagem (a resolução de cada um não importa). */
@@ -110,7 +146,7 @@
       const t = now()
       const points: Point[] = []
       for (let i = 0; i + 1 < d.pending.length; i += 2) points.push([d.pending[i], d.pending[i + 1], t])
-      strokes.set(d.id, { tool, points, ended: null, updated: t })
+      strokes.set(d.id, { tool, name, color, points, ended: null, updated: t })
       flushTimer = setInterval(flush, SEND_EVERY)
       flush()
     } else {
@@ -130,6 +166,7 @@
     if (flushTimer) clearInterval(flushTimer)
     flushTimer = null
     if (!d.stroking) {
+      if (viewersOnly) ping(d.start.x, d.start.y, name, color)
       onsend({ t: 'ink.ping', x: d.start.x, y: d.start.y })
       return
     }
@@ -157,8 +194,11 @@
     return t - last > PEN_LIFE + PEN_FADE + LATE + (s.ended === null ? 30 : 0)
   }
 
-  function draw() {
+  function draw(stamp: number) {
     frame = 0
+    // Em monitores de 144/180 Hz não há motivo para pintar o mesmo traço a cada refresh.
+    if (stamp - lastDraw < 16) return wake()
+    lastDraw = stamp
     const c = canvas
     if (!c) return
     const ratio = devicePixelRatio || 1
@@ -195,13 +235,28 @@
     for (const s of strokes.values()) {
       if (t - s.updated >= NAME_LIFE + LATE || !s.points.length) continue
       const alpha = s.tool === 'pen' || s.ended === null ? 1 : Math.max(0, 1 - (t - s.ended) / (LASER_TRAIL + LATE))
-      label(g, X(s.points[0]), Y(s.points[0]), u, alpha)
+      label(g, X(s.points[0]), Y(s.points[0]), u, alpha, s.name, s.color)
     }
     g.globalAlpha = 1
-    if (strokes.size || drawing) frame = requestAnimationFrame(draw)
+    while (pings.length && t - pings[0].at >= 0.9) pings.shift()
+    for (const ping of pings) {
+      const age = (t - ping.at) / 0.9
+      const x = ox + ping.x * box.width
+      const y = oy + ping.y * box.height
+      g.globalAlpha = 1 - age
+      g.strokeStyle = ping.color
+      g.lineWidth = 4 * u
+      g.beginPath()
+      g.arc(x, y, (10 + 70 * (1 - (1 - age) ** 3)) * u, 0, 2 * Math.PI)
+      g.stroke()
+      label(g, x + 6 * u, y - 40 * u, u, 1 - age, ping.name, ping.color)
+    }
+    g.globalAlpha = 1
+    if (strokes.size || pings.length || drawing) wake()
   }
 
   function drawPen(g: CanvasRenderingContext2D, s: Stroke, t: number, u: number, X: (p: Point) => number, Y: (p: Point) => number) {
+    const { color } = s
     const pts = s.points
     const age = s.ended === null ? 0 : t - s.ended
     const alpha = age > PEN_LIFE + LATE ? Math.max(0, 1 - (age - PEN_LIFE - LATE) / PEN_FADE) : 1
@@ -239,7 +294,7 @@
         [5.5 * u + 2 * COVER, 0.95],
       ] as const) {
         g.globalAlpha = a * fade
-        g.strokeStyle = color
+        g.strokeStyle = s.color
         g.lineWidth = width
         g.beginPath()
         g.moveTo(X(live[i - 1]), Y(live[i - 1]))
@@ -258,7 +313,7 @@
   }
 
   /** A etiqueta com o nome, igual à de lá e um pouco maior (opaca, pra cobrir). */
-  function label(g: CanvasRenderingContext2D, x: number, y: number, u: number, alpha: number) {
+  function label(g: CanvasRenderingContext2D, x: number, y: number, u: number, alpha: number, name: string, color: string) {
     if (!name || alpha <= 0) return
     g.font = `700 ${13 * u}px 'Geist Variable', sans-serif`
     const padX = 7 * u

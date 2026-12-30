@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ResenhaApi, ShortcutAction, ShortcutId, UpdateState } from './api'
+import type { NvFrame, ResenhaApi, ShortcutAction, ShortcutId, UpdateState } from './api'
 
 /** O que cada aviso do sistema faz ao ser clicado, pela etiqueta (sem etiqueta, uma só dele). */
 const noticeClicks = new Map<string, () => void>()
@@ -11,6 +11,26 @@ ipcRenderer.on('notify:click', (_event, tag: string) => {
 })
 
 const api: ResenhaApi = {
+  onWindowVisible: (callback) => {
+    ipcRenderer.on('window:visible', (_event, visible) => callback(visible))
+  },
+  nvenc: {
+    open: (options) => ipcRenderer.invoke('nvenc:open', options),
+    control: (id, msg) => ipcRenderer.send('nvenc:control', id, msg),
+    stop: (id) => ipcRenderer.send('nvenc:stop', id),
+    subscribe: (id, callback) => {
+      const receive = (_: Electron.IpcRendererEvent, source: number, data: NvFrame | null) => {
+        if (id !== source) return
+        try {
+          callback(data)
+        } finally {
+          if (data) ipcRenderer.send('nvenc:control', id, 'ack')
+        }
+      }
+      ipcRenderer.on('nvenc:frame', receive)
+      return () => { ipcRenderer.removeListener('nvenc:frame', receive) }
+    },
+  },
   platform: () => ipcRenderer.invoke('platform:info'),
   session: {
     get: () => ipcRenderer.invoke('session:get'),

@@ -176,6 +176,8 @@ export default {
     refreshApps: 'Actualizar la lista',
     pickOne: 'Elige al menos una, o va sin sonido.',
     ink: 'Dejar que quien mira haga garabatos',
+    viewersOnly: 'Solo para quienes miran',
+    playerInk: 'Los dibujos se ven en los reproductores sin superponerse al juego.',
     inkNote: 'Los garabatos aparecen en tu monitor. Solo con la pantalla completa.',
     start: 'Compartir',
   },
@@ -189,6 +191,9 @@ export default {
   },
 
   sharePanel: {
+    cpuAv1: 'Resenha está codificando AV1 en la CPU. Para jugar, prueba H.264 o Auto.',
+    cpu: (codec: string) => `${codec} en la CPU. Si el juego se traba, prueba con 30 fps.`,
+    unknown: (codec: string) => `${codec} · El sistema no indicó el codificador.`,
     label: 'Transmisión',
     live: 'En vivo',
     viewers: (n: number) => (n === 0 ? 'nadie mirando' : n === 1 ? '1 persona mirando' : `${n} personas mirando`),
@@ -212,6 +217,7 @@ export default {
         : 'Solo puedes hacer garabatos cuando se comparte la pantalla completa',
     pipFailed: 'No se pudo abrir la ventana flotante.',
     connecting: 'Conectando a la transmisión…',
+    previewPaused: 'Vista previa en pausa. La transmisión sigue en vivo.',
     inPip: 'En la ventana flotante',
     inking: (name?: string) => `Garabateando en la pantalla de ${name ?? 'alguien'}`,
     tool: 'Herramienta',

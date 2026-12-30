@@ -1,4 +1,6 @@
 import { isAnimated } from '../../../../shared/media'
+import { nativeCapture, openNative } from './nvenc'
+import type { VideoSendOptions } from './peer'
 import type { PlatformInfo } from '../../preload/api'
 import { m } from './i18n.svelte'
 import { PRESETS, settings, type ScreenMode, type ScreenPreset } from './settings.svelte'
@@ -146,6 +148,7 @@ export interface ScreenCapture {
  */
 export async function captureScreen(options: {
   platform: PlatformInfo
+  native?: VideoSendOptions
   sourceId: string | null
   preset: ScreenPreset
   fps: number
@@ -156,8 +159,10 @@ export async function captureScreen(options: {
   const viaVenmic = options.platform.screenAudio === 'venmic'
   const viaDisplayMedia = options.audio && !viaVenmic && options.platform.screenAudio !== 'none'
 
-  await window.resenha.share.select({ sourceId: options.sourceId, audio: viaDisplayMedia })
-  const stream = await navigator.mediaDevices.getDisplayMedia({
+  const native = options.native && settings.nvenc && options.platform.nvenc
+    ? await openNative(options.native) : null
+  if (!native) await window.resenha.share.select({ sourceId: options.sourceId, audio: viaDisplayMedia })
+  const stream = native ?? await navigator.mediaDevices.getDisplayMedia({
     video: { width: { max: width }, height: { max: height }, frameRate: { ideal: options.fps, max: options.fps } },
     audio: viaDisplayMedia
       ? ({
@@ -173,7 +178,7 @@ export async function captureScreen(options: {
   const [video] = stream.getVideoTracks()
   video.contentHint = options.mode === 'motion' ? 'motion' : 'detail'
   try {
-    await video.applyConstraints({ width: { max: width }, height: { max: height }, frameRate: { ideal: options.fps, max: options.fps } })
+    if (!native) await video.applyConstraints({ width: { max: width }, height: { max: height }, frameRate: { ideal: options.fps, max: options.fps } })
   } catch {
     // fica no que a captura entregou
   }
@@ -215,6 +220,7 @@ export async function captureScreen(options: {
 
 export async function stopCapture(stream: MediaStream | null) {
   if (!stream) return
+  for (const video of stream.getVideoTracks()) nativeCapture(video)?.close()
   for (const track of stream.getTracks()) track.stop()
   await window.resenha.screenAudio.stop()
 }

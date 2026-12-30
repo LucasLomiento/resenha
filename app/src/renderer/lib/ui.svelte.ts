@@ -42,6 +42,11 @@ const CLOSED = {
   confirm: null,
 }
 
+export const activity = $state({ focused: document.hasFocus(), visible: true })
+window.resenha.onWindowVisible?.((visible) => {
+  activity.visible = visible
+})
+
 export const ui = $state<{
   /** Celular (tela estreita): a lista de canais e o conteúdo ocupam a tela um de cada vez. */
   compact: boolean

@@ -42,6 +42,9 @@ PING_LIFE = 0.9
 NAME_LIFE = 1.6
 MAX_STROKES = 200
 MAX_POINTS = 4000
+TICK_MS = 33
+HIDE_MS = 3000
+COLS, ROWS = 6, 4
 
 
 def parse_color(text):
@@ -86,6 +89,7 @@ class Scene:
                     'name': str(event.get('name', ''))[:40],
                     'author': str(event.get('author', ''))[:40],
                     'points': [],
+                    'bounds': (1, 1, 0, 0),
                     'ended': None,
                     'updated': now,
                 }
@@ -95,6 +99,8 @@ class Scene:
                 x, y = clamp(flat[i]), clamp(flat[i + 1])
                 if x is not None and y is not None and len(stroke['points']) < MAX_POINTS:
                     stroke['points'].append((x, y, now))
+                    l, t, r, b = stroke['bounds']
+                    stroke['bounds'] = (min(l, x), min(t, y), max(r, x), max(b, y))
             stroke['updated'] = now
             if event.get('end'):
                 stroke['ended'] = now
@@ -130,6 +136,35 @@ class Scene:
     @property
     def busy(self):
         return bool(self.strokes or self.pings or self.probe)
+
+    def regions(self, width, height, now):
+        # O GTK4 invalida um widget inteiro por queue_draw. Cada região guarda a
+        # última versão visual e os limites, incluindo a etiqueta de quem desenhou.
+        unit = max(1.0, min(width, height) / 1080)
+        result = {}
+        if self.probe:
+            result['probe'] = (0, (0, 0, PROBE_SIZE + 1, PROBE_SIZE + 1))
+        for sid, s in self.strokes.items():
+            if not s['points']:
+                continue
+            laser = s['tool'] == 'laser'
+            moving = laser and now - s['updated'] < LASER_TRAIL
+            fading = s['ended'] is not None and (laser or now - s['ended'] > PEN_LIFE)
+            label = bool(s['name']) and now - s['updated'] < NAME_LIFE
+            l, t, r, b = s['bounds']
+            pad = 12 * unit
+            box = (l * width - pad, t * height - pad, r * width + pad, b * height + pad)
+            version = now if moving or fading else s['updated']
+            result[('line', sid)] = ((version, moving), box)
+            if label:
+                x, y, _ = s['points'][0]
+                x, y = x * width, y * height
+                result[('label', sid)] = (version, (x, y, x + (36 + 20 * len(s['name'])) * unit, y + 45 * unit))
+        for p in self.pings:
+            x, y = p['x'] * width, p['y'] * height
+            d = 85 * unit
+            result[('ping', id(p))] = (now, (x - d, y - d, x + d + 20 * len(p['name']) * unit, y + d))
+        return result
 
     def draw(self, cr, width, height, now):
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
@@ -287,37 +322,59 @@ def run(connector):
 
     scene = Scene()
     app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
-    state = {'tick': None, 'area': None, 'window': None}
+    state = {'tick': None, 'hide': None, 'tiles': [], 'regions': {}, 'window': None}
 
     def now():
         return time.monotonic()
 
-    def on_tick(_widget, _clock):
-        scene.prune(now())
-        state['area'].queue_draw()
+    def hide():
+        state['hide'] = None
         if not scene.busy:
-            state['tick'] = None
-            # Nada pra desenhar: a camada sai da tela. Uma camada por cima do jogo, mesmo
-            # transparente, tira o modo de jogo do compositor (tearing, quadro direto pra
-            # tela) e obriga ele a compor tudo a cada quadro.
             state['window'].set_visible(False)
-            return GLib.SOURCE_REMOVE
-        return GLib.SOURCE_CONTINUE
+        return GLib.SOURCE_REMOVE
+
+    def on_tick():
+        current = now()
+        scene.prune(current)
+        window = state['window']
+        previous = state['regions']
+        regions = scene.regions(window.get_width(), window.get_height(), current)
+        state['regions'] = regions
+        # Inclui a área antiga quando um traço some, muda de tamanho ou perde o nome.
+        dirty = [box for a, b in ((previous, regions), (regions, previous))
+                 for key, (version, box) in a.items() if b.get(key) != (version, box)]
+        if dirty:
+            for area in state['tiles']:
+                rect = area.get_allocation()
+                if any(l < rect.x + rect.width and t < rect.y + rect.height and r >= rect.x and b >= rect.y
+                       for l, t, r, b in dirty):
+                    area.queue_draw()
+        if scene.busy:
+            return GLib.SOURCE_CONTINUE
+        state['tick'] = None
+        # Evita que cada ping tire e devolva o jogo ao modo de exibição direta.
+        state['hide'] = GLib.timeout_add(HIDE_MS, hide)
+        return GLib.SOURCE_REMOVE
 
     def wake():
         window = state['window']
-        if window is not None and not window.get_visible():
+        if state['hide'] is not None:
+            GLib.source_remove(state['hide'])
+            state['hide'] = None
+        if not window.get_visible():
             window.present()
             click_through(window)
-        if state['tick'] is None and state['area'] is not None:
-            state['tick'] = state['area'].add_tick_callback(on_tick)
+        if state['tick'] is None:
+            state['tick'] = GLib.timeout_add(TICK_MS, on_tick)
 
-    def draw(_area, cr, width, height):
-        cr.set_operator(cairo.OPERATOR_SOURCE)
-        cr.set_source_rgba(0, 0, 0, 0)
+    def draw(area, cr, width, height):
+        window = state['window']
+        rect = area.get_allocation()
+        cr.set_operator(cairo.OPERATOR_CLEAR)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
-        scene.draw(cr, width, height, now())
+        cr.translate(-rect.x, -rect.y)
+        scene.draw(cr, window.get_width(), window.get_height(), now())
 
     def click_through(window):
         surface = window.get_surface()
@@ -356,11 +413,14 @@ def run(connector):
         LayerShell.set_exclusive_zone(window, -1)
         LayerShell.set_keyboard_mode(window, LayerShell.KeyboardMode.NONE)
 
-        area = Gtk.DrawingArea()
-        area.set_draw_func(draw)
-        area.set_can_target(False)
-        window.set_child(area)
-        state['area'] = area
+        grid = Gtk.Grid(column_homogeneous=True, row_homogeneous=True)
+        for row in range(ROWS):
+            for col in range(COLS):
+                area = Gtk.DrawingArea(hexpand=True, vexpand=True, can_target=False)
+                area.set_draw_func(draw)
+                grid.attach(area, col, row, 1, 1)
+                state['tiles'].append(area)
+        window.set_child(grid)
         state['window'] = window
 
         # Clique e teclado passam direto pro que está embaixo (o jogo, o desktop).

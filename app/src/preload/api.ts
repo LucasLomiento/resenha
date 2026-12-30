@@ -1,6 +1,24 @@
 // Contrato entre o renderer e o processo principal (exposto como window.resenha).
 
+export interface NvConfig {
+  codec: 'H264' | 'AV1'
+  width: number
+  height: number
+  bitrate: number
+  fps: number
+}
+export type NvControl = NvConfig | 'play' | 'pause' | 'block' | 'resume' | 'key' | 'ack'
+export type NvStart = { id: number; monitor: boolean } | 'cancelled' | null
+export interface NvFrame {
+  bytes: Uint8Array<ArrayBuffer>
+  width: number
+  height: number
+  key: boolean
+  codec: NvConfig['codec']
+}
+
 export interface PlatformInfo {
+  nvenc?: boolean
   platform: string
   /** No Wayland quem escolhe a tela é o seletor do portal, não o nosso. */
   portalPicker: boolean
@@ -193,6 +211,13 @@ export interface SpotifyStatus {
 }
 
 export interface ResenhaApi {
+  nvenc?: {
+    open(options: NvConfig): Promise<NvStart>
+    control(id: number, msg: NvControl): void
+    stop(id: number): void
+    subscribe(id: number, callback: (frame: NvFrame | null) => void): () => void
+  }
+  onWindowVisible?(callback: (visible: boolean) => void): void
   platform(): Promise<PlatformInfo>
   session: {
     get(): Promise<SavedSession | null>

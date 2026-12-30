@@ -8,6 +8,7 @@ import { SharpKeeper } from './sharpness'
 import { peerId, resendWait, restartWait } from './signal-ids'
 import { ScreenMonitor } from './stream-health'
 import { ScreenChannel } from './screen-channel'
+import { encoderKind, type EncoderKind } from './encoder'
 import { VideoLoad } from './video-load'
 
 
@@ -77,6 +78,7 @@ export interface VideoStats {
   bitrate: number
   codec: string
   implementation: string
+  encoder?: EncoderKind
   /** Só na recepção: atraso médio no jitter buffer (ms). */
   jitterBuffer?: number
   /** Só no envio: por que a qualidade está limitada (cpu, bandwidth, none). */
@@ -154,6 +156,7 @@ export function videoStatsFrom(report: RTCStatsReport, direction: 'inbound' | 'o
     fps: Math.round(rtp.framesPerSecond ?? 0),
     bitrate,
     codec: codec?.mimeType?.replace('video/', '') ?? '?',
+    encoder: direction === 'outbound' ? encoderKind(rtp) : undefined,
     implementation: (direction === 'inbound' ? rtp.decoderImplementation : rtp.encoderImplementation) ?? '?',
     jitterBuffer: direction === 'inbound' && jbCount > 0 ? Math.round((jbDelay / jbCount) * 1000) : undefined,
     limitation: direction === 'outbound' ? rtp.qualityLimitationReason : undefined,
@@ -186,6 +189,7 @@ export class Peer {
   /** Por onde chegam a imagem e o som da tela que eu assisto. */
   readonly screenChannel: ScreenChannel
   private videoLoad = new VideoLoad()
+  screenEncoder: { kind: EncoderKind; codec: string } | null = null
   private lastEncode: { count: number; time: number } | null = null
   private screenRx: { video?: RTCRtpTransceiver; audio?: RTCRtpTransceiver } = {}
   private monitor = new ScreenMonitor()
@@ -421,7 +425,7 @@ export class Peer {
 
   /** Manda pelo canal dos rabiscos (se ainda não abriu, perde: o traço seguinte vai). */
   sendInk(data: unknown): boolean {
-    if (this.closed || this.inkChannel.readyState !== 'open') return false
+    if (this.closed || this.inkChannel.readyState !== 'open' || this.inkChannel.bufferedAmount > 128_000) return false
     this.inkChannel.send(JSON.stringify(data))
     return true
   }
@@ -685,6 +689,7 @@ export class Peer {
     return this.serial(async () => {
       this.videoOptions = options
       this.videoLoad = new VideoLoad()
+      this.screenEncoder = null
       this.lastEncode = null
       this.keepSharp(true)
       if (stream) this.localStreams[stream.id] = 'screen'
@@ -803,6 +808,7 @@ export class Peer {
     if (options && this.screenVideo?.sender.track && !this.closed) {
       report.forEach((s) => {
         if (s.type !== 'outbound-rtp' || s.kind !== 'video' || s.mid !== this.screenVideo?.mid || !s.framesEncoded) return
+        this.screenEncoder = { kind: encoderKind(s), codec: report.get(s.codecId)?.mimeType?.split('/')[1] ?? options.codec }
         const prev = this.lastEncode
         this.lastEncode = { count: s.framesEncoded, time: s.totalEncodeTime }
         const ms = prev && s.framesEncoded > prev.count ? (s.totalEncodeTime - prev.time) * 1000 / (s.framesEncoded - prev.count) : 0

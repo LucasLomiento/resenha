@@ -3,7 +3,7 @@ import type { PlatformInfo } from '../../preload/api'
 import type { Api } from './api'
 import { userColor } from './format'
 import { m } from './i18n.svelte'
-import { InkShare, cleanInk, type InkMessage, type InkPolicy } from './ink.svelte'
+import { InkShare, cleanInk, type InkMessage, type InkPolicy, type ViewerInk } from './ink.svelte'
 import { micReturned } from './devices'
 import { captureScreen, getCameraStream, getMicTrack, stopCapture } from './media'
 import { MicPipeline } from './mic'
@@ -13,6 +13,8 @@ import { RoutePicker, stunOnly } from './route'
 import type { IpFamily } from './sdp'
 import { PRESETS, settings } from './settings.svelte'
 import { SfuPublisher, SfuViewer } from './sfu'
+import { videoRate, type EncoderKind } from './encoder'
+import { nativeCapture } from './nvenc'
 import { DirectScreen } from './shared-video'
 import { signalRoute } from './signal-ids'
 import { playSound, type SoundName } from './sounds'
@@ -856,6 +858,7 @@ export class Call {
           return
         }
         // Já no SFU: quem chega puxa de lá (sem a cópia direta, que pesaria na CPU).
+        if (this.relayAsked) this.syncDirect()
         if (this.sfuShare) return this.offerSfu(peer)
         if (!this.relayAsked) return this.syncDirect(peer)
         void peer.sendScreen(this.localScreen, this.videoOptions())
@@ -919,19 +922,51 @@ export class Call {
     return [...new Set(ids)]
   }
 
+  encoders = $state.raw<{ kind: EncoderKind; codec: string }[]>([])
+  private warned = new Set<string>()
+
+  private async checkEncoders() {
+    const stream = this.localScreen
+    if (!stream) return
+    const sfu = this.sfuShare
+    const published = await sfu?.screenEncoder().catch(() => null)
+    if (stream !== this.localScreen || sfu !== this.sfuShare) return
+    const found = new Map<string, { kind: EncoderKind; codec: string }>()
+    if (published) found.set(published.kind + published.codec, published)
+    for (const peer of this.peers.values()) {
+      if (!this.watchers[peer.connId] || this.sfuViewers[peer.connId]) continue
+      const encoder = peer.screenChannel.encoder ?? peer.screenEncoder
+      if (encoder) found.set(encoder.kind + encoder.codec, encoder)
+    }
+    const next = [...found.values()]
+    if (JSON.stringify(next) !== JSON.stringify(this.encoders)) this.encoders = next
+    for (const { kind, codec } of next) {
+      if (kind !== 'cpu' || this.warned.has(codec)) continue
+      this.warned.add(codec)
+      this.deps.toast(codec === 'AV1' ? m.app.sharePanel.cpuAv1 : m.app.sharePanel.cpu(codec), 'info')
+    }
+  }
+
   private direct = new DirectScreen(() => this.syncDirect())
 
   private syncDirect(arriving?: Peer) {
-    if (!this.localScreen || !this.transport || this.relayAsked || this.sfuShare) return
+    if (!this.localScreen || !this.transport) return
+    if (this.relayAsked || this.sfuShare) {
+      nativeCapture(this.localScreen.getVideoTracks()[0])?.set([], this.videoOptions(), this.anyWatcher())
+      return
+    }
     const viewers = this.peerList.filter(p => this.watchers[p.connId] && !p.closed)
     this.direct.sync(this.localScreen, this.videoOptions(), viewers, arriving)
   }
 
   private videoOptions(): VideoSendOptions {
+    const preset = PRESETS[settings.screenPreset]
+    const codec = settings.codec === 'auto' ? 'VP9' : settings.codec
     return {
       fps: Number(settings.screenFps),
-      ...PRESETS[settings.screenPreset],
-      codec: settings.codec === 'auto' ? 'VP9' : settings.codec,
+      ...preset,
+      bitrate: videoRate(codec, preset.height, preset.bitrate),
+      codec,
       automatic: settings.codec === 'auto',
       mode: settings.screenMode,
     }
@@ -950,6 +985,7 @@ export class Call {
       capture = await captureScreen({
         platform,
         sourceId,
+        native: this.relayAsked ? undefined : this.videoOptions(),
         preset: settings.screenPreset,
         fps: Number(settings.screenFps),
         mode: settings.screenMode,
@@ -962,7 +998,7 @@ export class Call {
       this.shareStarting = false
     }
     // A call acabou com o seletor aberto (o outro desligou, por exemplo): a captura não fica ligada.
-    if (session !== this.session || !this.channelId) return void stopCapture(capture.stream)
+    if (session !== this.session || !this.channelId || capture.stream.getVideoTracks()[0]?.readyState !== 'live') return void stopCapture(capture.stream)
     if (capture.warning) this.deps.toast(capture.warning, 'info')
 
     const { stream } = capture
@@ -973,7 +1009,7 @@ export class Call {
     this.localScreen = stream
     this.sharing = true
     this.sendState()
-    void this.ink.begin(stream.getVideoTracks()[0])
+    void this.ink.begin(stream.getVideoTracks()[0], settings.inkViewersOnly ?? platform.portalPicker)
     this.syncDirect()
     const options = this.videoOptions()
     await Promise.all(
@@ -989,7 +1025,7 @@ export class Call {
     const { width, height } = PRESETS[settings.screenPreset]
     video.contentHint = settings.screenMode === 'motion' ? 'motion' : 'detail'
     try {
-      await video.applyConstraints({ width: { max: width }, height: { max: height }, frameRate: { ideal: Number(settings.screenFps), max: Number(settings.screenFps) } })
+      if (!nativeCapture(video)) await video.applyConstraints({ width: { max: width }, height: { max: height }, frameRate: { ideal: Number(settings.screenFps), max: Number(settings.screenFps) } })
     } catch {
       // a fonte não aceita: fica no tamanho atual
     }
@@ -1006,6 +1042,8 @@ export class Call {
     const stream = this.localScreen
     this.localScreen = null
     this.sharing = false
+    this.encoders = []
+    this.warned.clear()
     this.ink.end()
     this.direct.close()
     for (const peer of this.peers.values()) peer.screenChannel.reset()
@@ -1025,7 +1063,26 @@ export class Call {
     for (const peer of this.peers.values()) peer.sendInk(msg)
   }
 
+  private playerInk = new Set<(source: string, event: ViewerInk) => void>()
+
+  onPlayerInk(source: string, show: (event: ViewerInk) => void) {
+    const receive = (from: string, event: ViewerInk) => { if (from === source) show(event) }
+    this.playerInk.add(receive)
+    return () => { this.playerInk.delete(receive) }
+  }
+
   private onInk(connId: string, userId: string, raw: unknown) {
+    // Um eco só pode vir de quem estou assistindo. Nunca volta para o canal como novo desenho.
+    const echo = raw as { t?: string; author?: unknown; draw?: unknown } | null
+    if (echo?.t === 'ink.echo') {
+      if (this.watching !== connId || !this.inkPolicy[connId]?.allowed || !this.inkPolicy[connId]?.viewersOnly) return
+      const author = echo.author
+      const draw = cleanInk(echo.draw)
+      if (typeof author !== 'string' || !author.length || author.length > 64 || !draw || (draw.t !== 'ink.stroke' && draw.t !== 'ink.ping')) return
+      const event = { author, name: this.deps.name(author), color: userColor(author), draw }
+      for (const receive of this.playerInk) receive(connId, event)
+      return
+    }
     const msg = cleanInk(raw)
     if (!msg) return
     if (msg.t === 'ink.policy') {
@@ -1039,8 +1096,13 @@ export class Call {
       this.inkCleared[connId] = (this.inkCleared[connId] ?? 0) + 1
       return
     }
-    // Rabisco pra mim: só vale se eu estiver compartilhando e deixando (o InkShare confere).
-    this.ink.receive(connId, this.deps.name(userId), userColor(userId), msg)
+    if (!this.watchers[connId] || !this.localScreen) return
+    if (this.ink.receive(connId, this.deps.name(userId), userColor(userId), msg) === 'relay') {
+      for (const peer of this.peers.values()) {
+        // O autor já vê o traço localmente. O resto da sala não recebe os rabiscos.
+        if (peer.connId !== connId && this.watchers[peer.connId]) peer.sendInk({ t: 'ink.echo', author: userId, draw: msg })
+      }
+    }
   }
 
   /** Rabisco meu na tela de quem eu assisto. */
@@ -1245,6 +1307,7 @@ export class Call {
         if (this.localScreen && this.direct.has(peer)) void peer.sendScreen(this.localScreen, this.videoOptions())
       }
       this.direct.close()
+      this.syncDirect()
       void this.maybeSfu()
     } else {
       this.leaveSfu('a sala voltou a ser direta', false)
@@ -1694,6 +1757,7 @@ export class Call {
         // Por último: pode refazer a conexão.
         this.pickRoute(peer, stats)
       }
+      if (this.sharing) void this.checkEncoders()
       if (this.watching && !this.viaSfu) await this.peers.get(this.watching)?.checkScreen()
       if (this.sfuWatch) {
         this.mediaBytes += await this.sfuWatch.viewer.newBytes()

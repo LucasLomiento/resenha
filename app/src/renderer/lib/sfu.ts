@@ -6,6 +6,7 @@
 // da call (a voz continua P2P). O app não fala com o Cloudflare direto: o nosso
 // servidor guarda a chave e repassa (server/src/media.ts).
 
+import { encoderKind } from './encoder'
 import type { Api } from './api'
 import { applyVideoParameters, BANDWIDTH_CEILING, codecOrder, videoStatsFrom, type SfuScreen, type StatsMark, type VideoSendOptions, type VideoStats } from './peer'
 import { splitScreenSound, tuneScreenOpus, tuneCeiling } from './sdp'
@@ -130,6 +131,17 @@ export class SfuPublisher {
 
   async videoStats(): Promise<VideoStats | null> {
     return this.closed ? null : videoStatsFrom(await this.pc.getStats(), 'outbound', this.mark)
+  }
+
+  async screenEncoder() {
+    if (this.closed) return null
+    const stats = await this.video.sender.getStats()
+    for (const item of stats.values()) {
+      if (item.type === 'outbound-rtp' && item.kind === 'video' && item.framesEncoded) {
+        return { kind: encoderKind(item), codec: stats.get(item.codecId)?.mimeType?.split('/')[1] ?? this.options.codec }
+      }
+    }
+    return null
   }
 
   get failed(): boolean {

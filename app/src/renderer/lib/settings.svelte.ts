@@ -23,6 +23,7 @@ export interface Settings {
   screenPreset: ScreenPreset
   screenFps: '30' | '60'
   screenMode: ScreenMode
+  nvenc: boolean
   screenAudio: boolean
   /** Linux: all = todos os apps menos os de voz; apps = só os escolhidos (binários). */
   screenAudioMode: 'all' | 'apps'
@@ -41,6 +42,7 @@ export interface Settings {
   streamMuted: boolean
   /** Quem assiste a minha tela pode rabiscar nela. */
   inkAllowed: boolean
+  inkViewersOnly: boolean | null
   /** Já numa call, trocar de canal de voz pede clique duplo (um clique só não tira ninguém da conversa). */
   voiceDoubleClick: boolean
   /** Na conexão direta, passar sozinho pro IPv4 ou pro IPv6 quando um deles tem o ping bem menor. */
@@ -89,6 +91,7 @@ const defaults: Settings = {
   screenPreset: '1440p',
   screenFps: '60',
   screenMode: 'motion',
+  nvenc: true,
   screenAudio: true,
   screenAudioMode: 'all',
   screenAudioApps: [],
@@ -100,6 +103,7 @@ const defaults: Settings = {
   spotifyClientId: '',
   streamMuted: false,
   inkAllowed: true,
+  inkViewersOnly: null,
   voiceDoubleClick: false,
   smartRoute: true,
   inkMonitor: null,

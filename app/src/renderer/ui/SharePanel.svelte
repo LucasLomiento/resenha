@@ -52,6 +52,20 @@
       </span>
     </div>
 
+    {#if viewers.length}
+      {#each call.encoders as encoder}
+        <span class="note">
+          {#if encoder.kind === 'cpu'}
+            {encoder.codec === 'AV1' ? t.cpuAv1 : t.cpu(encoder.codec)}
+          {:else if encoder.kind === 'unknown'}
+            {t.unknown(encoder.codec)}
+          {:else}
+            {encoder.codec} · {encoder.kind === 'nvenc' ? 'NVIDIA NVENC' : 'GPU'}
+          {/if}
+        </span>
+      {/each}
+    {/if}
+
     <div class="option">
       <span class="label">{m.app.share.quality}</span>
       <Segmented label={m.app.share.quality} options={qualities} bind:value={settings.screenPreset} onchange={() => call.updateShare()} />
@@ -72,6 +86,10 @@
         <Switch size="sm" checked={settings.inkAllowed} onchange={(e) => ink.setEnabled(e.currentTarget.checked)} />
       </label>
       {#if settings.inkAllowed && ink.status !== 'off'}
+        <label class="ink-head">
+          <span class="label">{m.app.share.viewersOnly}</span>
+          <Switch size="sm" checked={ink.viewersOnly} onchange={(e) => ink.setViewersOnly(e.currentTarget.checked)} />
+        </label>
         {#if inkNote}<span class="note">{inkNote}</span>{/if}
         {#if ink.status === 'starting'}<span class="note"><Spinner size={12} /> {t.opening}</span>{/if}
         {#if ink.status === 'on'}

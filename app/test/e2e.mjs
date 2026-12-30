@@ -1759,7 +1759,7 @@ try {
     await livePanel()
     await a.page.getByRole('button', { name: 'Limpar rabiscos', exact: true }).click({ force: true })
     check((await inkLog()).events.at(-1)?.t === 'clear', 'quem compartilha apaga os rabiscos')
-    await a.page.locator('.share-panel input[role=switch]').click({ force: true })
+    await a.page.locator('.share-panel').getByRole('switch', { name: 'Rabiscos de quem assiste', exact: true }).click({ force: true })
     await a.page.keyboard.press('Escape')
     await b.page.locator('.stream').hover({ force: true })
     const gone = await scribble.waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)

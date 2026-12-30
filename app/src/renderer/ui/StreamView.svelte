@@ -4,9 +4,10 @@
   import { formatBitrate, userColor } from '../lib/format'
   import { m } from '../lib/i18n.svelte'
   import type { VideoStats } from '../lib/peer'
+  import { nativeCapture } from '../lib/nvenc'
   import { settings } from '../lib/settings.svelte'
   import { client } from '../lib/client.svelte'
-  import { ui } from '../lib/ui.svelte'
+  import { activity, ui } from '../lib/ui.svelte'
   import BackButton from './BackButton.svelte'
   import { Avatar, Badge, Icon, IconButton, Slider, Spinner } from './kit'
   import InkLayer from './InkLayer.svelte'
@@ -80,10 +81,21 @@
     if (!canInk) inking = false
   })
 
+  // Desanexa só o player local. Parar ou desabilitar a faixa cortaria a tela dos espectadores.
+  const previewPaused = $derived(self && !nativePip && (!activity.focused || !activity.visible))
   $effect(() => {
-    if (!video || video.srcObject === stream) return
-    video.srcObject = stream
-    video.play().catch(() => {})
+    if (!stream || !self || previewPaused) return
+    const capture = nativeCapture(stream.getVideoTracks()[0])
+    capture?.need('preview', true)
+    return () => capture?.need('preview', false)
+  })
+  $effect(() => {
+    if (!video) return
+    const source = previewPaused ? null : stream
+    if (video.srcObject === source) return
+    video.srcObject = source
+    if (source) video.play().catch(() => {})
+    else video.pause()
   })
 
   $effect(() => {
@@ -239,6 +251,8 @@
 
   {#if !stream}
     <div class="waiting"><Spinner size={18} /> {t.connecting}</div>
+  {:else if previewPaused}
+    <div class="waiting">{t.previewPaused}</div>
   {:else if nativePip}
     <div class="waiting"><Icon name="pip" size={18} /> {t.inPip}</div>
   {/if}
@@ -253,6 +267,8 @@
         color={userColor(client.me?.id ?? '')}
         name={myName}
         screen={inkPolicy?.screen}
+        viewersOnly={!!inkPolicy?.viewersOnly}
+        subscribe={(show) => call.onPlayerInk(target, show)}
         cleared={call.inkCleared[target] ?? 0}
         onsend={(msg) => call.sendInk(target, msg)}
       />

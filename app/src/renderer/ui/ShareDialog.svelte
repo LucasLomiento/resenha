@@ -192,10 +192,16 @@
       <span class="audio-icon"><Icon name="pen" size={18} /></span>
       <label for="share-ink" class="audio-text">
         <span class="audio-title">{t.ink}</span>
-        <span class="audio-note">{t.inkNote}</span>
+        <span class="audio-note">{(settings.inkViewersOnly ?? platform.portalPicker) ? t.playerInk : t.inkNote}</span>
       </label>
       <Switch id="share-ink" bind:checked={settings.inkAllowed} />
     </div>
+    {#if settings.inkAllowed}
+      <div class="audio-row">
+        <label for="share-players" class="audio-text"><span class="audio-title">{t.viewersOnly}</span></label>
+        <Switch id="share-players" checked={settings.inkViewersOnly ?? platform.portalPicker} onchange={(e) => (settings.inkViewersOnly = e.currentTarget.checked)} />
+      </div>
+    {/if}
   </div>
 
   {#snippet footer()}

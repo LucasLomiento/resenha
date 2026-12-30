@@ -176,6 +176,8 @@ export default {
     refreshApps: 'Refresh the list',
     pickOne: 'Pick at least one, or it goes without sound.',
     ink: 'Let viewers doodle',
+    viewersOnly: 'Viewers only',
+    playerInk: 'Doodles appear in the players without an overlay on your game.',
     inkNote: 'Doodles show up on your monitor. Full screen only.',
     start: 'Share',
   },
@@ -189,6 +191,9 @@ export default {
   },
 
   sharePanel: {
+    cpuAv1: 'Resenha is encoding AV1 on the CPU. Try H.264 or Auto while gaming.',
+    cpu: (codec: string) => `${codec} on the CPU. If your game stutters, try 30 fps.`,
+    unknown: (codec: string) => `${codec} · The system did not report the encoder.`,
     label: 'Stream',
     live: 'Live',
     viewers: (n: number) => (n === 0 ? 'nobody watching' : n === 1 ? '1 person watching' : `${n} people watching`),
@@ -210,6 +215,7 @@ export default {
       name ? `You can only doodle when ${name} shares the whole screen` : 'You can only doodle on a whole-screen share',
     pipFailed: "Couldn't open the floating window.",
     connecting: 'Connecting to the stream…',
+    previewPaused: 'Preview paused. Your stream is still live.',
     inPip: 'In the floating window',
     inking: (name?: string) => `Doodling on ${name ? `${name}'s` : "someone's"} screen`,
     tool: 'Tool',

@@ -1,5 +1,7 @@
 import type { Peer, VideoSendOptions } from './peer'
 import { FORMATS, packets, type ScreenChannel } from './screen-channel'
+import { nativeCapture, nvConfig } from './nvenc'
+import { videoRate } from './encoder'
 import { VideoLoad } from './video-load'
 
 declare const MediaStreamTrackProcessor: new (options: { track: MediaStreamTrack; maxBufferSize: number }) => {
@@ -135,7 +137,7 @@ export class SharedVideo {
               for (const channel of this.channels) {
                 if (!channel.active) {
                   if (chunk.type !== 'key') continue
-                  channel.begin(codec)
+                  channel.begin(codec, this.hardware ? 'unknown' : 'cpu')
                 }
                 channel.send(parts, width, height, chunk.byteLength, bitrate)
               }
@@ -158,7 +160,7 @@ export class SharedVideo {
           bitrateMode: 'constant',
           framerate: fps,
           latencyMode: 'realtime',
-          hardwareAcceleration: this.hardware ? 'prefer-hardware' : 'no-preference',
+          hardwareAcceleration: this.hardware ? 'prefer-hardware' : 'prefer-software',
           ...(codec === 'H264' ? { avc: { format: 'annexb' as const } } : {}),
         })
       }
@@ -218,11 +220,15 @@ export class DirectScreen {
   }
 
   sync(stream: MediaStream, options: VideoSendOptions, peers: Peer[], arriving?: Peer) {
-    const groupOptions: VideoSendOptions = options.automatic ? { ...options, codec: 'H264' } : options
+    const groupOptions: VideoSendOptions = options.automatic
+      ? { ...options, codec: 'H264', bitrate: videoRate('H264', options.height, options.bitrate) }
+      : options
+    const source = nativeCapture(stream.getVideoTracks()[0])
+    const native = !!source && !!nvConfig(groupOptions)
     const capable = peers.filter((p) => p.screenChannel.capable)
-    // Com um espectador só, começa pelo RTP normal. Depois que o grupo entrou, não troca
-    // de caminho mais uma vez quando sobra uma pessoa.
-    if (!capable.length) {
+    // Sem NVENC, começa no RTP e só abre WebCodecs a partir do segundo espectador.
+    // Uma vez aberto, mantém o encoder compartilhado mesmo se sobrar apenas uma pessoa.
+    if (native || !capable.length) {
       this.shared?.close()
       this.shared = null
     } else if (!this.shared && !this.disabled && capable.length >= 2 && SharedVideo.supported()) {
@@ -236,8 +242,10 @@ export class DirectScreen {
         this.disabled = true
       }
     }
-    const next = new Set(this.shared ? capable : [])
-    this.copies = peers.length - next.size + (this.shared ? 1 : 0)
+    // O NVENC já entrega os bytes prontos, inclusive com apenas um espectador.
+    const next = new Set(native || this.shared ? capable : [])
+    this.copies = peers.length - next.size + (next.size ? 1 : 0)
+    source?.set(native ? capable.map((p) => p.screenChannel) : [], options, peers.length > 0 && (!native || peers.length > next.size))
     for (const peer of peers) {
       if (peer === arriving || next.has(peer) !== this.participants.has(peer)) {
         // Com o encoder único, mantém a faixa de áudio e retira a faixa de vídeo do RTP.

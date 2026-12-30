@@ -374,7 +374,7 @@ export default {
     stream: {
       section: 'Transmisión',
       ink: 'Quien mira puede dibujar en mi pantalla',
-      inkDescription: 'Dibujan sobre la transmisión y tú lo ves en tu monitor. Solo con la pantalla completa.',
+      inkDescription: 'Al compartir, elige si los dibujos se ven solo en los reproductores o también en tu monitor.',
     },
     advanced: {
       section: 'Avanzado',
@@ -384,7 +384,9 @@ export default {
       agcDescription: 'Ajusta el volumen de tu voz automáticamente.',
       codec: 'Códec de la transmisión',
       autoCodec: 'Auto',
-      codecDescription: 'En automático, el grupo recibe H264 con una sola codificación. La transmisión individual usa VP9.',
+      codecDescription: 'Auto usa H.264 con NVENC o en grupo y VP9 en el envío individual normal. Evita AV1 en la CPU al jugar.',
+      nvenc: 'Usar NVIDIA NVENC en Wayland',
+      nvencDescription: 'A partir de tu próxima transmisión P2P, intenta usar la GPU con Auto, H.264 o AV1. Requiere GStreamer con NVENC.',
       stats: 'Estadísticas en el reproductor',
       statsDescription: 'Resolución, fps y ping de la transmisión.',
     },

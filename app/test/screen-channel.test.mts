@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { packets, ScreenChannel } from '../src/renderer/lib/screen-channel.ts'
+import { encoderKind, videoRate } from '../src/renderer/lib/encoder.ts'
+import { packetBytes, packets, ScreenChannel } from '../src/renderer/lib/screen-channel.ts'
 import { VideoLoad } from '../src/renderer/lib/video-load.ts'
 
 function image(size: number, key: boolean) {
@@ -18,6 +19,7 @@ test('cada mensagem cabe em 16 KiB, só a última termina o quadro e os bytes vo
     for (const key of [true, false]) {
       const { source, chunk } = image(size, key)
       const parts = packets(chunk)
+      assert.deepEqual(packetBytes(source, key), parts)
       assert.ok(parts.every((part) => part.length <= 16_384))
       assert.ok(parts.every((part, i) => part[0] === Number(key) + (i === parts.length - 1 ? 2 : 0)))
       assert.deepEqual(Buffer.concat(parts.map((p) => p.subarray(1))), Buffer.from(source))
@@ -25,6 +27,23 @@ test('cada mensagem cabe em 16 KiB, só a última termina o quadro e os bytes vo
   }
   assert.throws(() => packets(image(0, true).chunk))
   assert.throws(() => packets(image(2_097_153, true).chunk))
+})
+
+test('a identificação do encoder respeita as estatísticas disponíveis', () => {
+  assert.equal(encoderKind({ encoderImplementation: 'NVENC' }), 'nvenc')
+  assert.equal(encoderKind({ encoderImplementation: 'libaom' }), 'cpu')
+  assert.equal(encoderKind({ encoderImplementation: 'OpenH264' }), 'cpu')
+  assert.equal(encoderKind({ encoderImplementation: 'VAAPI' }), 'hardware')
+  assert.equal(encoderKind({ powerEfficientEncoder: true }), 'hardware')
+  assert.equal(encoderKind({ encoderImplementation: 'ExternalEncoder' }), 'unknown')
+  assert.equal(encoderKind({}), 'unknown')
+})
+
+test('apenas H264 a 1440p recebe o teto de 18 Mbps', () => {
+  assert.equal(videoRate('H264', 1440, 12_000_000), 18_000_000)
+  assert.equal(videoRate('H264', 1080, 8_000_000), 8_000_000)
+  assert.equal(videoRate('AV1', 1440, 12_000_000), 12_000_000)
+  assert.equal(videoRate('VP9', 1440, 12_000_000), 12_000_000)
 })
 
 function viewer() {

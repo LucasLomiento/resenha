@@ -470,3 +470,14 @@ svg {
     box-shadow: inset 0 0 0 1.5px var(--accent-line);
   }
 }
+
+/* Não alterar o layout da janela nem os relógios das conexões na bandeja. */
+body.window-hidden #app {
+  visibility: hidden;
+}
+body.window-idle *,
+body.window-idle *::before,
+body.window-idle *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}

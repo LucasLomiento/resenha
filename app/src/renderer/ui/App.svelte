@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { client } from '../lib/client.svelte'
-  import { ui } from '../lib/ui.svelte'
+  import { activity, ui } from '../lib/ui.svelte'
   import { closeTopLayer } from './kit'
   import Login from './Login.svelte'
   import Shell from './Shell.svelte'
@@ -23,6 +23,12 @@
 
   let proto = $state(readProto())
 
+  // Escondido ou atrás de um jogo, o app não precisa animar os enfeites dos perfis e do dock.
+  $effect(() => {
+    document.body.classList.toggle('window-hidden', !activity.visible)
+    document.body.classList.toggle('window-idle', !activity.visible || (!activity.focused && client.call.sharing))
+  })
+
   // Botão voltar do celular: fecha a camada de cima (como o Esc); sem nenhuma, volta do
   // conteúdo pra lista.
   window.resenha.onBack?.(() => {
@@ -41,6 +47,8 @@
     return () => window.removeEventListener('hashchange', onhash)
   })
 </script>
+
+<svelte:window onfocus={() => (activity.focused = true)} onblur={() => (activity.focused = false)} />
 
 {#if proto !== null}
   {#await import('./proto/Proto.svelte') then { default: Proto }}

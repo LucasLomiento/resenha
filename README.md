@@ -44,8 +44,10 @@ Os detalhes (e as regras de segurança do servidor) estão em [docs/ARQUITETURA.
 
 - P2P direto. A sinalização passa por um Durable Object nos EUA (só pra apresentar as pessoas; a mídia não passa por ele).
 - Escolha **30 ou 60 fps** antes de compartilhar ou no painel **Ao vivo**. Em Fluidez, o app reduz primeiro a resolução quando o computador fica sobrecarregado. Em Nitidez, tenta reduzir os quadros por segundo primeiro.
-- A partir de dois espectadores compatíveis na sala direta, o Resenha codifica a imagem uma vez e envia os mesmos dados pelo WebRTC de cada um. O áudio continua em Opus. Em **Configurações → Voz e vídeo → Avançado**, Auto usa VP9 no envio individual e H264 no grupo P2P. O player identifica a transmissão compartilhada com **WebCodecs P2P** nas estatísticas.
-- Presets de bitrate: 720p a 4 Mbps, 1080p a 8 Mbps, 1440p a 12 Mbps.
+- Em sala direta, o Resenha codifica a tela uma vez e envia os mesmos dados a cada espectador compatível. Com NVIDIA NVENC no Wayland, isso vale desde o primeiro espectador. Com WebCodecs, vale a partir do segundo.
+- Em **Configurações → Voz e vídeo → Avançado**, Auto prefere H.264 no NVENC e no grupo P2P, e VP9 no envio individual por RTP. Também dá pra escolher AV1. O painel **Ao vivo** mostra o encoder quando identificado e avisa quando a CPU está codificando.
+- Os limites de vídeo são 4 Mbps em 720p, 8 Mbps em 1080p e 12 Mbps em 1440p. Em 1440p com H.264 o limite sobe para 18 Mbps.
+- A prévia da própria tela pausa quando a janela perde o foco. A transmissão continua. No Wayland, **Só para quem assiste** vem ligado para que os rabiscos apareçam nos players sem abrir uma camada sobre o jogo. Dá pra mudar antes de compartilhar ou em **Ao vivo**.
 - O áudio da tela vai em Opus estéreo a 128 kbps.
 - O player mostra estatísticas: resolução, fps, bitrate, codec, ping e buffer.
 
@@ -157,10 +159,12 @@ O e2e faz o fluxo inteiro: cadastro, convite, chat, anexo, call P2P, indicador d
 - `RESENHA_E2E_FULL=1`: transmite em 1440p, com duas codificações pesadas na CPU.
 - `RESENHA_SHOTS=pasta`: salva capturas da interface.
 
+Com NVIDIA e GStreamer, `npm -w app run e2e:nvenc` usa uma fonte de teste a 1440p60 e dois espectadores locais. Para testar AV1, rode `TEST_CODEC=AV1 npm -w app run e2e:nvenc`. Os testes usam o encoder real sem capturar o desktop.
+
 O e2e abre o app em português (`LANGUAGE=pt_BR`), troca pra inglês e espanhol, passa pelas configurações, pelas do servidor e pelo início em cada um, e falha se sobrar texto em português na tela.
 
 ## Limites conhecidos
 
-- **P2P** ainda precisa de upload por espectador (cerca de 12 Mbps de vídeo por pessoa em 1440p). Clientes antigos, aparelhos incompatíveis ou conexões que acumulam atraso podem exigir uma codificação RTP separada. Na sala marcada pelo Cloudflare, o SFU recebe uma cópia e distribui aos espectadores.
-- **Linux** depende da aceleração que o Electron e o driver disponibilizam. Se o jogo ficar pesado, experimente 30 fps e 1080p.
+- **P2P** ainda precisa de upload por espectador (até 18 Mbps de vídeo por pessoa em 1440p com H.264, ou 12 Mbps com AV1). Clientes antigos, aparelhos incompatíveis ou conexões que acumulam atraso podem exigir uma codificação RTP separada. Na sala marcada pelo Cloudflare, o SFU recebe uma cópia e distribui aos espectadores.
+- **Linux com NVIDIA e Wayland** usa o portal de compartilhamento, PipeWire, Python 3 com PyGObject e libportal, e GStreamer com o plugin de PipeWire e NVENC. Para conferir o suporte, use `gst-inspect-1.0 nvh264enc` e `gst-inspect-1.0 nvav1enc`. Se o encoder nativo não iniciar, o Resenha tenta a captura do Electron, que pode usar CPU. Se o jogo ficar pesado, experimente H.264 ou Auto e confira o encoder em **Ao vivo**.
 - **Windows**: o áudio da tela sem a voz da call precisa do Windows 10 22H2 ou mais novo.

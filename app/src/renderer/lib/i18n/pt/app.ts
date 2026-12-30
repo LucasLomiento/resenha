@@ -181,6 +181,8 @@ export default {
     refreshApps: 'Atualizar a lista',
     pickOne: 'Escolha pelo menos um, senão vai sem som.',
     ink: 'Deixar quem assiste rabiscar',
+    viewersOnly: 'Só para quem assiste',
+    playerInk: 'Os rabiscos aparecem nos players, sem abrir uma camada sobre o jogo.',
     inkNote: 'Os rabiscos aparecem no seu monitor. Só com a tela inteira.',
     start: 'Compartilhar',
   },
@@ -194,6 +196,9 @@ export default {
   },
 
   sharePanel: {
+    cpuAv1: 'O Resenha está codificando em AV1 na CPU. Para jogar, experimente H.264 ou Auto.',
+    cpu: (codec: string) => `${codec} na CPU. Se o jogo travar, experimente 30 fps.`,
+    unknown: (codec: string) => `${codec} · O sistema não informou o codificador.`,
     label: 'Transmissão',
     live: 'Ao vivo',
     viewers: (n: number) => (n === 0 ? 'ninguém assistindo' : n === 1 ? '1 pessoa assistindo' : `${n} pessoas assistindo`),
@@ -215,6 +220,7 @@ export default {
     inkWindow: (name?: string) => `Só dá pra rabiscar quando ${name ?? 'Quem compartilha'} compartilha a tela inteira`,
     pipFailed: 'Não deu pra abrir a janela flutuante.',
     connecting: 'Conectando à transmissão…',
+    previewPaused: 'Prévia pausada. A transmissão continua.',
     inPip: 'Na janela flutuante',
     inking: (name?: string) => `Rabiscando na tela de ${name ?? 'alguém'}`,
     tool: 'Ferramenta',

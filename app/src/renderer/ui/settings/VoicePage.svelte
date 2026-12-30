@@ -286,6 +286,11 @@
   {#if advanced}
     <Section>
       {#if client.desktop}
+        {#if client.platform?.nvenc}
+          <Row label={t.advanced.nvenc} for="voice-nvenc" description={t.advanced.nvencDescription}>
+            <Switch id="voice-nvenc" bind:checked={settings.nvenc} />
+          </Row>
+        {/if}
         <Row label={t.advanced.codec} setting="voice.codec" description={t.advanced.codecDescription}>
           <Segmented
             label={t.advanced.codec}

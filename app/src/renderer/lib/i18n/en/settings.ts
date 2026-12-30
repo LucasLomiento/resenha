@@ -370,7 +370,7 @@ export default {
     stream: {
       section: 'Streaming',
       ink: 'Viewers can draw on my screen',
-      inkDescription: 'They draw over the stream and you see it on your monitor. Only when sharing the whole screen.',
+      inkDescription: 'When sharing, choose whether doodles appear only for viewers or on your monitor too.',
     },
     advanced: {
       section: 'Advanced',
@@ -380,7 +380,9 @@ export default {
       agcDescription: 'Adjusts your voice volume on its own.',
       codec: 'Stream codec',
       autoCodec: 'Auto',
-      codecDescription: 'Auto encodes H264 once for the group. Individual streams use VP9.',
+      codecDescription: 'Auto uses H.264 with NVENC or in a group and VP9 for regular individual streams. Avoid AV1 on the CPU while gaming.',
+      nvenc: 'Use NVIDIA NVENC on Wayland',
+      nvencDescription: 'Starting with your next P2P stream, try the GPU with Auto, H.264 or AV1. Requires GStreamer with NVENC.',
       stats: 'Stats in the player',
       statsDescription: 'Resolution, fps and ping of the stream.',
     },
