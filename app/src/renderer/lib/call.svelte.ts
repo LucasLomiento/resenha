@@ -8,11 +8,12 @@ import { micReturned } from './devices'
 import { captureScreen, getCameraStream, getMicTrack, stopCapture } from './media'
 import { MicPipeline } from './mic'
 import { MusicBot, cleanMusicMessage, type MusicError, type MusicOp, type MusicReply, type MusicShare } from './music.svelte'
-import { Peer, type LinkStats, type SfuScreen, type VideoStats } from './peer'
+import { Peer, type LinkStats, type SfuScreen, type VideoStats, type VideoSendOptions } from './peer'
 import { RoutePicker, stunOnly } from './route'
 import type { IpFamily } from './sdp'
 import { PRESETS, settings } from './settings.svelte'
 import { SfuPublisher, SfuViewer } from './sfu'
+import { DirectScreen } from './shared-video'
 import { signalRoute } from './signal-ids'
 import { playSound, type SoundName } from './sounds'
 
@@ -734,6 +735,7 @@ export class Call {
     const watched = this.watching
     if (watched && watched !== me && others.some((m) => m.connId === watched && !m.sharing)) {
       this.watching = null
+      this.peers.get(watched)?.forgetScreen()
       // A cópia que vinha do SFU acabou junto: sem fechar, a próxima transmissão da mesma pessoa
       // era ignorada (ficava em "Conectando…") e a conexão com o Cloudflare seguia aberta.
       if (this.sfuWatch?.connId === watched) this.stopSfuWatch()
@@ -817,7 +819,7 @@ export class Call {
   }
 
   private newPeer(member: VoiceMember, me: string, ice: ConstructorParameters<typeof Peer>[3]): Peer {
-    const peer: Peer = new Peer(member.connId, member.userId, me > member.connId, ice, this.micStream, settings.codec, {
+    const peer: Peer = new Peer(member.connId, member.userId, me > member.connId, ice, this.micStream, settings.codec === 'auto' ? 'VP9' : settings.codec, {
       signal: (data) => this.sendSignal(member.connId, data),
       screen: (stream) => {
         // Puxando a tela dele pelo SFU: a cópia direta (que para logo) não substitui.
@@ -831,10 +833,12 @@ export class Call {
       inkOpen: () => {
         if (this.localScreen) peer.sendInk(this.ink.policy())
       },
+      screenChanged: () => this.syncDirect(),
       watchRequest: (watching, again) => {
         if (peer.closed) return
         // Larga e pede de novo só pra zerar o atraso (`Peer.checkScreen`): segue assistindo, sem som de saída nem de chegada.
         if (again && this.localScreen && this.watchers[member.connId]) {
+          if (this.direct.has(peer)) return
           if (!watching) return void peer.sendScreen(null, null)
           if (!this.sfuShare) return void peer.sendScreen(this.localScreen, this.videoOptions())
         }
@@ -846,11 +850,14 @@ export class Call {
         if (!watching || !this.localScreen) {
           this.forgetSfuViewer(member.connId)
           this.sfuIdle()
+          this.syncDirect()
+          peer.screenChannel.reset()
           void peer.sendScreen(null, null)
           return
         }
         // Já no SFU: quem chega puxa de lá (sem a cópia direta, que pesaria na CPU).
         if (this.sfuShare) return this.offerSfu(peer)
+        if (!this.relayAsked) return this.syncDirect(peer)
         void peer.sendScreen(this.localScreen, this.videoOptions())
         void this.maybeSfu()
       },
@@ -881,6 +888,7 @@ export class Call {
     this.peers.get(connId)?.close()
     this.peers.delete(connId)
     delete this.watchers[connId]
+    this.syncDirect()
     this.forgetSfuViewer(connId)
     this.sfuIdle()
     if (this.sfuWatch?.connId === connId) this.stopSfuWatch()
@@ -911,8 +919,22 @@ export class Call {
     return [...new Set(ids)]
   }
 
-  private videoOptions() {
-    return { bitrate: PRESETS[settings.screenPreset].bitrate, codec: settings.codec, mode: settings.screenMode }
+  private direct = new DirectScreen(() => this.syncDirect())
+
+  private syncDirect(arriving?: Peer) {
+    if (!this.localScreen || !this.transport || this.relayAsked || this.sfuShare) return
+    const viewers = this.peerList.filter(p => this.watchers[p.connId] && !p.closed)
+    this.direct.sync(this.localScreen, this.videoOptions(), viewers, arriving)
+  }
+
+  private videoOptions(): VideoSendOptions {
+    return {
+      fps: Number(settings.screenFps),
+      ...PRESETS[settings.screenPreset],
+      codec: settings.codec === 'auto' ? 'VP9' : settings.codec,
+      automatic: settings.codec === 'auto',
+      mode: settings.screenMode,
+    }
   }
 
   async startShare(sourceId: string | null) {
@@ -929,6 +951,7 @@ export class Call {
         platform,
         sourceId,
         preset: settings.screenPreset,
+        fps: Number(settings.screenFps),
         mode: settings.screenMode,
         audio: settings.screenAudio,
       })
@@ -951,9 +974,10 @@ export class Call {
     this.sharing = true
     this.sendState()
     void this.ink.begin(stream.getVideoTracks()[0])
+    this.syncDirect()
     const options = this.videoOptions()
     await Promise.all(
-      this.peerList.filter((p) => this.watchers[p.connId]).map((p) => p.sendScreen(stream, options)),
+      this.peerList.filter((p) => this.watchers[p.connId] && !this.direct.has(p)).map((p) => p.sendScreen(stream, options)),
     )
   }
 
@@ -965,12 +989,14 @@ export class Call {
     const { width, height } = PRESETS[settings.screenPreset]
     video.contentHint = settings.screenMode === 'motion' ? 'motion' : 'detail'
     try {
-      await video.applyConstraints({ width: { max: width }, height: { max: height }, frameRate: { ideal: 60, max: 60 } })
+      await video.applyConstraints({ width: { max: width }, height: { max: height }, frameRate: { ideal: Number(settings.screenFps), max: Number(settings.screenFps) } })
     } catch {
       // a fonte não aceita: fica no tamanho atual
     }
+    if (this.localScreen !== stream) return
+    this.syncDirect()
     const options = this.videoOptions()
-    await Promise.all(this.peerList.filter((p) => this.watchers[p.connId]).map((p) => p.updateVideo(options)))
+    await Promise.all(this.peerList.filter((p) => this.watchers[p.connId] && !this.direct.has(p)).map((p) => p.updateVideo(options)))
     // No SFU vale a qualidade e a prioridade; o codec fica o do começo da transmissão.
     await this.sfuShare?.updateVideo(options)
   }
@@ -981,6 +1007,8 @@ export class Call {
     this.localScreen = null
     this.sharing = false
     this.ink.end()
+    this.direct.close()
+    for (const peer of this.peers.values()) peer.screenChannel.reset()
     stopCapture(stream)
     this.stopSfuShare()
     // Quem assistia precisa clicar de novo numa próxima transmissão.
@@ -1212,9 +1240,15 @@ export class Call {
     const wanted = this.deps.relayWanted(transport)
     if (wanted === this.relayAsked) return
     this.relayAsked = wanted
-    if (wanted) void this.maybeSfu()
-    else {
+    if (wanted) {
+      for (const peer of this.peers.values()) {
+        if (this.localScreen && this.direct.has(peer)) void peer.sendScreen(this.localScreen, this.videoOptions())
+      }
+      this.direct.close()
+      void this.maybeSfu()
+    } else {
       this.leaveSfu('a sala voltou a ser direta', false)
+      this.syncDirect()
       if (this.sfuWatch) {
         const { connId } = this.sfuWatch
         this.stopSfuWatch()
@@ -1650,7 +1684,7 @@ export class Call {
         if (peer.closed) continue
         // Oferta que ficou sem resposta (sinalização perdida no caminho): manda de novo.
         peer.resendOffer()
-        const stats = await peer.linkStats()
+        const stats = await peer.linkStats(this.direct.copies || 1)
         if (peer.closed) continue
         const prev = this.links[peer.connId]
         if (!prev || prev.rtt !== stats.rtt || prev.route !== stats.route || prev.family !== stats.family || otherRtt(prev) !== otherRtt(stats)) {

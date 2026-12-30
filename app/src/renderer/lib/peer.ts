@@ -7,6 +7,8 @@ import type { ScreenMode, VideoCodec } from './settings.svelte'
 import { SharpKeeper } from './sharpness'
 import { peerId, resendWait, restartWait } from './signal-ids'
 import { ScreenMonitor } from './stream-health'
+import { ScreenChannel } from './screen-channel'
+import { VideoLoad } from './video-load'
 
 
 /** Sinalização sem os ids das conexões (o Peer põe na hora de mandar). */
@@ -18,6 +20,8 @@ export interface PeerEvents {
   screen(stream: MediaStream | null): void
   /** Câmera da pessoa chegando. */
   camera(stream: MediaStream): void
+  /** O canal de vídeo começou a funcionar ou precisa voltar ao RTP. */
+  screenChanged?(): void
   /** A outra pessoa pediu (true) ou largou (false) a minha tela. `again`: larga só pra pedir de novo em seguida. */
   watchRequest(watching: boolean, again: boolean): void
   /** Chegou algo pelo canal dos rabiscos (sem conferir: quem recebe confere). */
@@ -44,6 +48,10 @@ export interface SfuScreen {
 }
 
 export interface VideoSendOptions {
+  automatic?: boolean
+  width: number
+  height: number
+  fps: number
   bitrate: number
   codec: VideoCodec
   mode: ScreenMode
@@ -97,7 +105,7 @@ export async function applyVideoParameters(sender: RTCRtpSender, options: VideoS
     params.degradationPreference = options.mode === 'motion' ? 'maintain-framerate' : 'maintain-resolution'
     const encoding = params.encodings[0] as RTCRtpEncodingParameters & { codec?: RTCRtpCodec }
     encoding.maxBitrate = options.bitrate
-    encoding.maxFramerate = 60
+    encoding.maxFramerate = options.fps
     encoding.scaleResolutionDownBy = options.scale ?? 1
     encoding.priority = 'high'
     encoding.networkPriority = 'high'
@@ -176,6 +184,9 @@ export class Peer {
   described = false
   remoteScreen: MediaStream | null = null
   /** Por onde chegam a imagem e o som da tela que eu assisto. */
+  readonly screenChannel: ScreenChannel
+  private videoLoad = new VideoLoad()
+  private lastEncode: { count: number; time: number } | null = null
   private screenRx: { video?: RTCRtpTransceiver; audio?: RTCRtpTransceiver } = {}
   private monitor = new ScreenMonitor()
   private refreshing = false
@@ -195,9 +206,7 @@ export class Peer {
   /** Canal do bot do Spotify: o que toca, pedidos e respostas (direto entre os dois). */
   private musicChannel: RTCDataChannel
 
-  private makingOffer = false
   private ignoreOffer = false
-  private settingAnswer = false
   private queue: Promise<void> = Promise.resolve()
   /** Candidatos que chegaram antes da descrição remota (comum quando as ofertas cruzam). */
   private pendingCandidates: RTCIceCandidateInit[] = []
@@ -259,6 +268,7 @@ export class Peer {
       this.localStreams[micStream.id] = 'mic'
       this.micSender = this.pc.addTrack(micStream.getAudioTracks()[0], micStream)
       // Combinado dos dois lados (mesmo id): não depende de quem fez a oferta.
+      this.screenChannel = new ScreenChannel(this.pc, () => this.events.screenChanged?.(), () => this.showScreen())
       this.inkChannel = this.pc.createDataChannel('ink', { negotiated: true, id: 2, ordered: true })
       this.musicChannel = this.pc.createDataChannel('music', { negotiated: true, id: 3, ordered: true })
     } catch (err) {
@@ -291,16 +301,14 @@ export class Peer {
       this.events.musicReady()
     }
 
-    this.pc.onnegotiationneeded = async () => {
-      try {
-        this.makingOffer = true
+    // Mesma fila que as descrições remotas. A oferta do outro lado não pode mudar
+    // o estado entre o nosso createOffer e o setLocalDescription.
+    this.pc.onnegotiationneeded = () => {
+      this.queue = this.queue.then(async () => {
+        if (this.closed || this.pc.signalingState !== 'stable') return
         await this.setLocal('offer')
-        this.sendDescription()
-      } catch (err) {
-        console.error('[rtc] oferta falhou', this.connId, err)
-      } finally {
-        this.makingOffer = false
-      }
+        if (!this.closed) this.sendDescription()
+      }).catch(err => console.error('[rtc] oferta falhou', this.connId, err))
     }
 
     this.pc.onicecandidate = ({ candidate }) => {
@@ -355,14 +363,23 @@ export class Peer {
       // Um stream só, meu, com a imagem e o som (que chegam em streams separados: `splitScreenSound`).
       // A tela pedida de novo traz as mesmas faixas: fica o mesmo stream, e o vídeo segue sem piscar.
       this.screenRx[track.kind as 'video' | 'audio'] = transceiver
-      const tracks = this.remoteScreen?.getTracks() ?? []
-      if (!tracks.includes(track)) this.remoteScreen = new MediaStream([...tracks.filter((t) => t.kind !== track.kind), track])
-      // As duas faixas chegam uma logo depois da outra: avisa uma vez só, com o stream já completo.
-      clearTimeout(this.screenTimer)
-      this.screenTimer = setTimeout(() => {
-        if (!this.closed) this.events.screen(this.remoteScreen)
-      })
+      this.showScreen()
     }
+  }
+
+  private showScreen() {
+    clearTimeout(this.screenTimer)
+    this.screenTimer = setTimeout(() => {
+      if (this.closed || !this.wantsScreen) return
+      const { video, audio } = this.screenRx
+      const image = this.screenChannel.video ?? video?.receiver.track
+      if (!image) return
+      const sound = audio?.receiver.track
+      if (this.remoteScreen?.getVideoTracks()[0] !== image || this.remoteScreen?.getAudioTracks()[0] !== sound) {
+        this.remoteScreen = new MediaStream(sound ? [image, sound] : [image])
+      }
+      this.events.screen(this.remoteScreen)
+    })
   }
 
   private emit(data: Signal) {
@@ -422,9 +439,19 @@ export class Peer {
   /** Pede (ou larga) a tela dessa pessoa. */
   requestScreen(watching: boolean) {
     if (this.closed) return
-    this.wantsScreen = watching
-    if (watching) this.monitor = new ScreenMonitor()
+    if (watching) {
+      this.wantsScreen = true
+      this.screenChannel.watch(true)
+      this.monitor = new ScreenMonitor()
+    } else this.forgetScreen()
     this.emit({ kind: watching ? 'watch' : 'unwatch' })
+  }
+
+  forgetScreen() {
+    this.wantsScreen = false
+    this.screenChannel.watch(false)
+    this.remoteScreen = null
+    clearTimeout(this.screenTimer)
   }
 
   /**
@@ -433,9 +460,9 @@ export class Peer {
    */
   async checkScreen() {
     const { video, audio } = this.screenRx
-    if (this.closed || !this.wantsScreen || this.refreshing || video?.currentDirection !== 'recvonly') return
+    if (this.closed || this.screenChannel.video || !this.wantsScreen || this.refreshing || video?.currentDirection !== 'recvonly') return
     const sound = audio?.currentDirection === 'recvonly' ? audio.receiver : undefined
-    if ((await this.monitor.stuck({ video: video.receiver, audio: sound })) && !this.closed && this.wantsScreen) await this.refreshScreen()
+    if ((await this.monitor.stuck({ video: video.receiver, audio: sound })) && !this.closed && this.wantsScreen && !this.screenChannel.video) await this.refreshScreen()
   }
 
   /** Larga e pede a tela de novo. O último quadro fica na imagem enquanto isso (menos de 1 s). */
@@ -491,22 +518,13 @@ export class Peer {
             BANDWIDTH_CEILING / 1000,
           ),
         }
-        const readyForOffer = !this.makingOffer && (this.pc.signalingState === 'stable' || this.settingAnswer)
-        const collision = description.type === 'offer' && !readyForOffer
+        const collision = description.type === 'offer' && this.pc.signalingState !== 'stable'
         this.ignoreOffer = !this.polite && collision
         if (this.ignoreOffer) return
 
-        // Resposta repetida (a oferta foi reenviada e o outro lado respondeu cada cópia): fora de
-        // `have-local-offer` não tem oferta minha esperando. Aplicar dava erro e deixava o
-        // `settingAnswer` ligado: na colisão seguinte, quem não cede aceitava a oferta do outro por
-        // cima da dele, os dois respondiam, as respostas falhavam e a negociação girava em falso.
+        // Resposta repetida depois de um reenvio: só aplica se ainda houver oferta pendente.
         if (description.type === 'answer' && this.pc.signalingState !== 'have-local-offer') return
-        this.settingAnswer = description.type === 'answer'
-        try {
-          await this.pc.setRemoteDescription(description)
-        } finally {
-          this.settingAnswer = false
-        }
+        await this.pc.setRemoteDescription(description)
         this.described = true
         // O outro lado respondeu: a próxima oferta sem resposta volta a ser reenviada logo.
         this.offerResends = 0
@@ -551,6 +569,7 @@ export class Peer {
    */
   private async setLocal(type: 'offer' | 'answer') {
     const created = type === 'offer' ? await this.pc.createOffer() : await this.pc.createAnswer()
+    if (this.closed) return
     const remote = this.pc.remoteDescription?.sdp ?? ''
     const mids = audioMidsOf(remote, (streamId) => this.remoteStreams[streamId] === 'screen' || this.remoteStreams[streamId] === 'music')
     await this.pc.setLocalDescription(mids.size ? { type, sdp: tuneScreenOpus(created.sdp ?? '', mids) } : created)
@@ -665,6 +684,8 @@ export class Peer {
   sendScreen(stream: MediaStream | null, options: VideoSendOptions | null) {
     return this.serial(async () => {
       this.videoOptions = options
+      this.videoLoad = new VideoLoad()
+      this.lastEncode = null
       this.keepSharp(true)
       if (stream) this.localStreams[stream.id] = 'screen'
       const video = stream?.getVideoTracks()[0] ?? null
@@ -674,12 +695,12 @@ export class Peer {
         this.screenVideo,
         live ? video : null,
         stream,
-        options ? { maxBitrate: options.bitrate, maxFramerate: 60, priority: 'high', networkPriority: 'high' } : {},
+        options ? { maxBitrate: options.bitrate, maxFramerate: options.fps, priority: 'high', networkPriority: 'high' } : {},
         options?.codec ?? null,
       )
       this.screenAudio = await this.setSending(
         this.screenAudio,
-        live ? audio : null,
+        audio, // Com vídeo compartilhado, só o som segue pelo RTP.
         stream,
         { maxBitrate: 160_000, priority: 'high', networkPriority: 'high' },
         null,
@@ -771,11 +792,24 @@ export class Peer {
   private async applyVideoParameters() {
     const sender = this.screenVideo?.sender
     if (!sender?.track || !this.videoOptions) return
-    await applyVideoParameters(sender, { ...this.videoOptions, mode: this.sharp?.mode ?? this.videoOptions.mode, scale: this.sharp?.scale })
+    const { fps, bitrate, mode } = this.videoOptions
+    const limits = this.videoLoad.limits(fps, bitrate, mode === 'detail')
+    await applyVideoParameters(sender, { ...this.videoOptions, ...limits, mode: this.sharp?.mode ?? mode, scale: Math.max(this.sharp?.scale ?? 1, limits.scale) })
   }
 
-  async linkStats(): Promise<LinkStats> {
+  async linkStats(copies = 1): Promise<LinkStats> {
     const report = await this.pc.getStats()
+    const options = this.videoOptions
+    if (options && this.screenVideo?.sender.track && !this.closed) {
+      report.forEach((s) => {
+        if (s.type !== 'outbound-rtp' || s.kind !== 'video' || s.mid !== this.screenVideo?.mid || !s.framesEncoded) return
+        const prev = this.lastEncode
+        this.lastEncode = { count: s.framesEncoded, time: s.totalEncodeTime }
+        const ms = prev && s.framesEncoded > prev.count ? (s.totalEncodeTime - prev.time) * 1000 / (s.framesEncoded - prev.count) : 0
+        const busy = s.qualityLimitationReason === 'cpu' || ms > 850 / options.fps
+        if (this.videoLoad.check(Date.now(), busy, copies)) void this.applyVideoParameters()
+      })
+    }
     let pair: RTCIceCandidatePairStats | undefined
     report.forEach((s) => {
       if (s.type === 'transport' && s.selectedCandidatePairId) pair = report.get(s.selectedCandidatePairId)
@@ -847,7 +881,7 @@ export class Peer {
   }
 
   async videoStats(direction: 'inbound' | 'outbound'): Promise<VideoStats | null> {
-    return videoStatsFrom(await this.pc.getStats(), direction, direction === 'inbound' ? this.lastIn : this.lastOut)
+    return this.screenChannel.stats(direction) ?? videoStatsFrom(await this.pc.getStats(), direction, direction === 'inbound' ? this.lastIn : this.lastOut)
   }
 
   /**
@@ -863,6 +897,8 @@ export class Peer {
 
   close() {
     this.closed = true
+    this.screenChannel.close()
+    clearTimeout(this.screenTimer)
     if (this.restartTimer) clearTimeout(this.restartTimer)
     this.sharp?.stop()
     this.dropBoost()

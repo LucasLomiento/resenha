@@ -126,6 +126,10 @@
       <Segmented label={t.quality} options={qualities} bind:value={settings.screenPreset} />
     </div>
     <div class="option">
+      <span class="label">{t.frameRate}</span>
+      <Segmented label={t.frameRate} options={[{ value: '30', label: '30 fps' }, { value: '60', label: '60 fps' }]} bind:value={settings.screenFps} />
+    </div>
+    <div class="option">
       <span class="label">{t.priority}</span>
       <Segmented label={t.priority} options={modes} bind:value={settings.screenMode} />
     </div>
@@ -305,7 +309,7 @@
 
   .options {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1.3fr 0.9fr 1.2fr;
     gap: 16px;
   }
 

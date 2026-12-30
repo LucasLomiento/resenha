@@ -154,6 +154,7 @@ export default {
     sources: 'What to share',
     portal: 'Your system will ask which screen or window.',
     quality: 'Quality',
+    frameRate: 'Frame rate',
     qualityHints: { '720p': 'Lighter', '1080p': 'Full HD', '1440p': 'Best' },
     priority: 'Prioritize',
     modes: { motion: 'Smoothness', detail: 'Sharpness' },

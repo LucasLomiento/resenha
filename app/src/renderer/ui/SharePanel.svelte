@@ -58,6 +58,10 @@
     </div>
 
     <div class="option">
+      <span class="label">{m.app.share.frameRate}</span>
+      <Segmented label={m.app.share.frameRate} options={[{ value: '30', label: '30 fps' }, { value: '60', label: '60 fps' }]} bind:value={settings.screenFps} onchange={() => call.updateShare()} />
+    </div>
+    <div class="option">
       <span class="label">{m.app.share.priority}</span>
       <Segmented label={m.app.share.priority} options={modes} bind:value={settings.screenMode} onchange={() => call.updateShare()} />
     </div>

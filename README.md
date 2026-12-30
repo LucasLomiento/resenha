@@ -43,7 +43,8 @@ Os detalhes (e as regras de segurança do servidor) estão em [docs/ARQUITETURA.
 ### Atraso
 
 - P2P direto. A sinalização passa por um Durable Object nos EUA (só pra apresentar as pessoas; a mídia não passa por ele).
-- Captura a 60 fps com `contentHint = motion` e `degradationPreference = maintain-framerate`: com a rede apertada, cai a resolução e os 60 fps se mantêm.
+- Escolha **30 ou 60 fps** antes de compartilhar ou no painel **Ao vivo**. Em Fluidez, o app reduz primeiro a resolução quando o computador fica sobrecarregado. Em Nitidez, tenta reduzir os quadros por segundo primeiro.
+- A partir de dois espectadores compatíveis na sala direta, o Resenha codifica a imagem uma vez e envia os mesmos dados pelo WebRTC de cada um. O áudio continua em Opus. Em **Configurações → Voz e vídeo → Avançado**, Auto usa VP9 no envio individual e H264 no grupo P2P. O player identifica a transmissão compartilhada com **WebCodecs P2P** nas estatísticas.
 - Presets de bitrate: 720p a 4 Mbps, 1080p a 8 Mbps, 1440p a 12 Mbps.
 - O áudio da tela vai em Opus estéreo a 128 kbps.
 - O player mostra estatísticas: resolução, fps, bitrate, codec, ping e buffer.
@@ -143,6 +144,7 @@ npm -w app run typecheck
 npm -w app run test:ui         # formatação das mensagens, buscas, convite, janela, tradução dos erros do servidor
 npm -w app run test:mic        # processador do microfone (RNNoise + limiar), no Node, sem áudio
 npm -w app run e2e             # duas instâncias escondidas do app contra o servidor local
+npm -w app run e2e:group       # três instâncias locais, dois espectadores e um encoder
 npm -w app run e2e:details     # as coisas miúdas da interface (login, menus, Ctrl+K, convite, janela), em menos de um minuto
 npm -w app run test:android    # o app de Android num emulador (ou celular no adb) contra o servidor local
 ```
@@ -159,6 +161,6 @@ O e2e abre o app em português (`LANGUAGE=pt_BR`), troca pra inglês e espanhol,
 
 ## Limites conhecidos
 
-- **P2P**: cada pessoa assistindo a sua tela custa mais ~12 Mbps de upload (em 1440p) e mais uma codificação na CPU. Pra 1–3 pessoas assistindo está ótimo. Pra muito mais, marque a sala "pelo Cloudflare": com 2+ assistindo, a tela vai uma vez só pro SFU do Cloudflare Realtime.
-- **Linux**: o WebRTC do Chromium não usa o NVENC da NVIDIA, então a codificação é por CPU. Se pesar, troque o codec pra VP8 ou H264 em Configurações → Voz e vídeo.
+- **P2P** ainda precisa de upload por espectador (cerca de 12 Mbps de vídeo por pessoa em 1440p). Clientes antigos, aparelhos incompatíveis ou conexões que acumulam atraso podem exigir uma codificação RTP separada. Na sala marcada pelo Cloudflare, o SFU recebe uma cópia e distribui aos espectadores.
+- **Linux** depende da aceleração que o Electron e o driver disponibilizam. Se o jogo ficar pesado, experimente 30 fps e 1080p.
 - **Windows**: o áudio da tela sem a voz da call precisa do Windows 10 22H2 ou mais novo.

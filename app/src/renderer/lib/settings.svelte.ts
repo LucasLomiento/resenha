@@ -21,6 +21,7 @@ export interface Settings {
    */
   autoGainControl: boolean
   screenPreset: ScreenPreset
+  screenFps: '30' | '60'
   screenMode: ScreenMode
   screenAudio: boolean
   /** Linux: all = todos os apps menos os de voz; apps = só os escolhidos (binários). */
@@ -28,7 +29,7 @@ export interface Settings {
   screenAudioApps: string[]
   /** Mostrar o texto da mensagem nas notificações do sistema. */
   notifyContent: boolean
-  codec: VideoCodec
+  codec: VideoCodec | 'auto'
   /** userId -> 0..2 (acima de 1 a voz é amplificada dentro do app, até 200%) */
   userVolumes: Record<string, number>
   streamVolume: number
@@ -86,12 +87,13 @@ const defaults: Settings = {
   gate: { enabled: false, auto: true, thresholdDb: -50 },
   autoGainControl: agcByDefault,
   screenPreset: '1440p',
+  screenFps: '60',
   screenMode: 'motion',
   screenAudio: true,
   screenAudioMode: 'all',
   screenAudioApps: [],
   notifyContent: true,
-  codec: 'VP9',
+  codec: 'auto',
   userVolumes: {},
   streamVolume: 1,
   musicVolume: 0.5,
@@ -110,7 +112,7 @@ const defaults: Settings = {
   soundVolume: 0.6,
   messageSound: true,
   pip: null,
-  revision: 1,
+  revision: 2,
 }
 
 function load(): Settings {
@@ -123,7 +125,10 @@ function load(): Settings {
     // Estúdio, que é sem processamento nenhum de propósito.
     const studio = saved.noiseReduction === 'off' && saved.echoCancellation === false && !saved.gate?.enabled
     if (stored && (saved.revision ?? 0) < 1 && agcByDefault && !studio) saved.autoGainControl = true
-    return { ...defaults, ...saved }
+    // O padrão anterior era VP9 mesmo no grupo. Em automático, o RTP continua em VP9
+    // e o vídeo codificado uma vez usa H264. Quem selecionar VP9 de novo fica com ele.
+    if ((saved.revision ?? 0) < 2 && saved.codec === 'VP9') saved.codec = 'auto'
+    return { ...defaults, ...saved, revision: defaults.revision }
   } catch {
     return { ...defaults }
   }

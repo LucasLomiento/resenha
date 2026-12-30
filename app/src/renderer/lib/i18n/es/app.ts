@@ -154,6 +154,7 @@ export default {
     sources: 'Qué compartir',
     portal: 'El sistema te va a preguntar qué pantalla o ventana.',
     quality: 'Calidad',
+    frameRate: 'Cuadros por segundo',
     qualityHints: { '720p': 'Más ligera', '1080p': 'Full HD', '1440p': 'Máxima' },
     priority: 'Priorizar',
     modes: { motion: 'Fluidez', detail: 'Nitidez' },

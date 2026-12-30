@@ -355,7 +355,7 @@
         <div>{describe(stats.inbound)}</div>
         <div>
           {#if stats.inbound.implementation !== '?'}{t.decoder(stats.inbound.implementation)}{/if}
-          {t.buffer(stats.inbound.jitterBuffer ?? 0)}
+          {#if stats.inbound.jitterBuffer != null}{t.buffer(stats.inbound.jitterBuffer)}{/if}
           {#if stats.inbound.dropped}{t.dropped(stats.inbound.dropped)}{/if}
         </div>
         {#if call.viaSfu}<div>{t.viaSfu}</div>{:else if link?.rtt != null}<div>{t.ping(link.rtt, link.route ? t.routes[link.route] : '')}</div>{/if}

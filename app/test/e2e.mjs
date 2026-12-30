@@ -249,7 +249,10 @@ function installFakeMic() {
  * `stereo`: com áudio de teste gerado na memória (440 Hz só na esquerda, 1500 Hz só na direita),
  * que não toca em lugar nenhum (quem assiste está com o volume da tela em 0).
  */
-async function fakeScreen(page, stereo = false) {
+async function fakeScreen({ page, app }, stereo = false) {
+  await app.evaluate(({ desktopCapturer, nativeImage }) => {
+    desktopCapturer.getSources = async () => [{ id: 'screen:1', name: 'Teste', thumbnail: nativeImage.createEmpty() }]
+  })
   await page.evaluate((stereo) => {
     const canvas = document.createElement('canvas')
     canvas.width = 2560
@@ -743,6 +746,18 @@ check(pioneerStyle.ok && notPioneer.status === 400, 'moldura e nome do Pioneiro:
 // Prefixo dos perfis: dá pra rodar dois e2e ao mesmo tempo (com RESENHA_E2E_PORT diferente também).
 const PROFILE = process.env.RESENHA_E2E_PROFILE ?? 'e2e'
 
+if (process.env.RESENHA_E2E_GROUP === '1') {
+  try {
+    const { screenGroup } = await import('./screen-group.mjs')
+    await api('/api/register', {username: 'bia', name: 'Bia', password: PASSWORD, invite: code})
+    await screenGroup({profile: PROFILE, launch, login, fakeMic, fakeScreen, watchFor, check, shot})
+  } finally {
+    server.stop()
+    spotify.close()
+  }
+  process.exit(failures ? 1 : 0)
+}
+
 // Ganho automático: no Windows vem ligado e liga uma vez pra quem já usava lá, menos no Estúdio
 // (sem processamento de propósito). O renderer sabe que é Windows pelo user agent. No Linux, nada muda.
 {
@@ -751,12 +766,18 @@ const PROFILE = process.env.RESENHA_E2E_PROFILE ?? 'e2e'
   const reopen = async (stored) => {
     await w.page.evaluate((s) => (s ? localStorage.setItem('resenha.settings', JSON.stringify(s)) : localStorage.removeItem('resenha.settings')), stored)
     await w.page.reload()
-    await w.page.waitForFunction(() => JSON.parse(localStorage.getItem('resenha.settings') ?? '{}').revision === 1, null, { timeout: 5000 })
+    await w.page.waitForFunction(() => JSON.parse(localStorage.getItem('resenha.settings') ?? '{}').revision >= 2, null, { timeout: 5000 })
     return w.page.evaluate(() => JSON.parse(localStorage.getItem('resenha.settings')).autoGainControl)
   }
   try {
     const old = { language: 'pt', noiseReduction: 'rnnoise', echoCancellation: true, autoGainControl: false, gate: { enabled: false, auto: true, thresholdDb: -50 } }
-    const linux = await reopen(old)
+    const linux = await reopen({ ...old, revision: 1, codec: 'VP9' })
+    const codec = () => w.page.evaluate(() => JSON.parse(localStorage.getItem('resenha.settings')).codec)
+    const automatic = await codec()
+    await reopen({ ...old, revision: 2, codec: 'VP9' })
+    const manual = await codec()
+    await reopen({ ...old, revision: 1, codec: 'H264' })
+    check(automatic === 'auto' && manual === 'VP9' && await codec() === 'H264', 'o VP9 anterior migra uma vez para Auto e as outras escolhas continuam valendo')
     await w.page.addInitScript(() => {
       const ua = navigator.userAgent.replace(/\([^)]*\)/, '(Windows NT 10.0; Win64; x64)')
       Object.defineProperty(navigator, 'userAgent', { get: () => ua })
@@ -1379,7 +1400,7 @@ try {
   // Tela: A compartilha (áudio pelo venmic no Linux) e B assiste.
   const player = withAudio ? silentPlayer() : null
   await a.page.waitForTimeout(500)
-  await fakeScreen(a.page, !withAudio)
+  await fakeScreen(a, !withAudio)
   const screenBefore = await rectOf(a.page, 'Compartilhar tela')
   await a.page.getByRole('button', { name: 'Compartilhar tela', exact: true }).click({ force: true })
   await a.page.locator('.modal').waitFor()

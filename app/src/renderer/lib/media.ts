@@ -148,6 +148,7 @@ export async function captureScreen(options: {
   platform: PlatformInfo
   sourceId: string | null
   preset: ScreenPreset
+  fps: number
   mode: ScreenMode
   audio: boolean
 }): Promise<ScreenCapture> {
@@ -157,7 +158,7 @@ export async function captureScreen(options: {
 
   await window.resenha.share.select({ sourceId: options.sourceId, audio: viaDisplayMedia })
   const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: { width: { max: width }, height: { max: height }, frameRate: { ideal: 60, max: 60 } },
+    video: { width: { max: width }, height: { max: height }, frameRate: { ideal: options.fps, max: options.fps } },
     audio: viaDisplayMedia
       ? ({
           echoCancellation: false,
@@ -172,7 +173,7 @@ export async function captureScreen(options: {
   const [video] = stream.getVideoTracks()
   video.contentHint = options.mode === 'motion' ? 'motion' : 'detail'
   try {
-    await video.applyConstraints({ width: { max: width }, height: { max: height }, frameRate: { ideal: 60, max: 60 } })
+    await video.applyConstraints({ width: { max: width }, height: { max: height }, frameRate: { ideal: options.fps, max: options.fps } })
   } catch {
     // fica no que a captura entregou
   }

@@ -289,7 +289,10 @@
         <Row label={t.advanced.codec} setting="voice.codec" description={t.advanced.codecDescription}>
           <Segmented
             label={t.advanced.codec}
-            options={(['VP9', 'VP8', 'H264', 'AV1'] as VideoCodec[]).map((codec) => ({ value: codec, label: codec }))}
+            options={[
+              { value: 'auto', label: t.advanced.autoCodec },
+              ...(['VP9', 'VP8', 'H264', 'AV1'] as VideoCodec[]).map((codec) => ({ value: codec, label: codec })),
+            ]}
             bind:value={settings.codec}
             onchange={() => call.updateShare()}
           />

@@ -112,7 +112,7 @@ app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Bwe-AllocationProbing/
 // Captura de tela pelo PipeWire. Os atalhos globais no Wayland não vão pelo portal do Chromium
 // (o GlobalShortcutsPortal pula o bind e no KDE 6.7.4+ o atalho fica inativo): o app fala com o
 // portal sozinho (portal-shortcuts.ts) ou, no Hyprland, cria os binds (hyprland.ts).
-if (isLinux) app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer')
+if (isLinux) app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer,AcceleratedVideoEncoder')
 if (isWindows) app.setAppUserModelId('com.lucasreis.resenha')
 // Login salvo criptografado pelo chaveiro do sistema. KDE e GNOME o Chromium acha
 // sozinho; nos outros (Hyprland, Sway...) ele cairia em texto puro, então aponta
