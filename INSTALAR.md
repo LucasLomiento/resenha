@@ -22,6 +22,14 @@ Prefere não instalar? Tem também o **`.zip`**: é só extrair e abrir o `Resen
 
 **Pra transmitir a tela com áudio sem mandar a voz da call junto, precisa de Windows 10 22H2 ou Windows 11.** Em Windows mais antigo funciona, mas o áudio da tela leva a voz de todo mundo junto. Pra ver sua versão, aperte `Win + R`, digite `winver` e dê Enter.
 
+### Apareceu “Falha ao desinstalar os arquivos do aplicativo antigo” com o código 2?
+
+1. Se o ícone do Resenha estiver perto do relógio, clique nele com o botão direito e escolha **Fechar o Resenha**. O X da janela pode só esconder o app.
+2. Se o instalador oferecer **Repetir**, use esse botão. Se só houver **OK**, feche o aviso, baixe o **Resenha-Setup** na [última versão](https://github.com/LucasLomiento/resenha/releases/latest) e abra pela pasta Downloads.
+3. Se o erro persistir, reinicie o Windows e execute o instalador antes de abrir o Resenha. Se o app abrir sozinho, feche pelo ícone ao lado do relógio.
+
+Preserve a pasta `%APPDATA%\Resenha`. Se precisar entrar na call enquanto resolve a atualização, extraia o ZIP oficial em uma pasta nova e abra o `Resenha.exe` de lá.
+
 ### Microfone não funciona?
 
 Vá em **Configurações → Privacidade e segurança → Microfone** e ligue **"Permitir que aplicativos da área de trabalho acessem o microfone"**.
